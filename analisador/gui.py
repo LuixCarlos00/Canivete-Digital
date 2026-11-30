@@ -236,6 +236,7 @@ class Aplicacao:
         self._thread_atual = None
         self._tema = "escuro"
         self._atualizacao_em_andamento = False
+        self._aguardando_reinicio = False  # atualizado, mas ainda rodando o código antigo
         self._commit_atualizacao = None
         self._botoes_acao = []
         self._listas = []
@@ -306,7 +307,7 @@ class Aplicacao:
                                           command=self._verificar_atualizacao)
         self.botao_atualizar.pack(side=tk.LEFT, padx=(0, 8))
         Tooltip(self.botao_atualizar,
-                "Verifica se o programa está atualizado na última versão?")
+                "Verifica se há uma versão nova do programa no GitHub e, se houver, atualiza.")
         self.botao_tema = ttk.Button(botoes_cabecalho, text="Modo claro", command=self._alternar_tema)
         self.botao_tema.pack(side=tk.LEFT)
 
@@ -613,7 +614,7 @@ class Aplicacao:
         self.label_status.configure(text="Pronto.")
 
     def _verificar_atualizacao(self):
-        if self._atualizacao_em_andamento:
+        if self._atualizacao_em_andamento or self._aguardando_reinicio:
             return
         if self._tarefa_atual is not None:
             messagebox.showwarning("Aguarde", "Já existe uma operação em andamento.")
@@ -653,19 +654,42 @@ class Aplicacao:
         self._na_ui(self._concluir_atualizacao, resultado)
 
     def _concluir_atualizacao(self, resultado):
-        self._finalizar_processo_atualizacao()
         status = resultado.get("status")
         if status == atualizador.ATUALIZADO:
-            messagebox.showinfo(
-                "Atualização concluída",
-                "O programa foi atualizado. Feche e abra novamente para usar a nova versão.")
-        elif status in (atualizador.CODIGO_FONTE, atualizador.PORTATIL):
+            self._oferecer_reinicio()
+            return
+        self._finalizar_processo_atualizacao()
+        if status in (atualizador.CODIGO_FONTE, atualizador.PORTATIL):
             messagebox.showinfo("Atualização", resultado.get("mensagem", "Atualização indisponível."))
         else:
             messagebox.showerror("Não foi possível atualizar",
                                  resultado.get("mensagem", "Tente novamente mais tarde."))
 
+    def _oferecer_reinicio(self):
+        """Depois de atualizar, reabre o programa ou mantém tudo travado até ele ser reaberto.
+
+        Este processo ainda tem o código antigo na memória, e o pip já trocou as bibliotecas: usar o
+        programa assim misturaria as duas versões (ex.: o downloader antigo com o pytubefix novo).
+        """
+        self._atualizacao_em_andamento = False
+        self._aguardando_reinicio = True
+        self.label_status.configure(text="Programa atualizado. Reabra para usar a nova versão.")
+        if not messagebox.askyesno(
+                "Atualização concluída",
+                "O programa foi atualizado. Deseja reiniciar agora para usar a nova versão?\n\n"
+                "Até reiniciar, os botões ficam desativados."):
+            return
+        try:
+            atualizador.reiniciar()
+        except Exception as erro:  # noqa: BLE001 - falha ao reabrir vira orientação ao usuário
+            messagebox.showerror("Não foi possível reiniciar", mensagem_de_erro_amigavel(erro))
+            return
+        self.root.destroy()
+
     def _ao_fechar(self):
+        if self._aguardando_reinicio:
+            self.root.destroy()
+            return
         if self._atualizacao_em_andamento:
             if not messagebox.askokcancel(
                     "Sair", "Há uma atualização em andamento. Fechar agora pode interrompê-la. Deseja sair?"):
