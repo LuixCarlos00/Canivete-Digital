@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
@@ -29,6 +30,56 @@ DESATUALIZADO = "desatualizado"
 ERRO = "erro"
 CODIGO_FONTE = "codigo_fonte"
 PORTATIL = "portatil"
+
+# O pip baixa várias bibliotecas: numa conexão lenta leva minutos, mas sem limite uma rede travada
+# deixaria a janela em "Atualizando..." para sempre, com todos os botões desligados.
+TEMPO_MAXIMO_DEPENDENCIAS = 15 * 60
+
+# Mesma flag do subprocess no Windows (CREATE_NO_WINDOW): evita a janela preta do pip piscar na tela.
+_SEM_JANELA = 0x08000000 if os.name == "nt" else 0
+
+
+class ErroAtualizacao(RuntimeError):
+    """Falha na verificação ou na atualização, com a mensagem já pronta para o usuário."""
+
+
+def _com_detalhe(mensagem, erro):
+    return f"{mensagem}\n\nDetalhe técnico: {erro}"
+
+
+def _erro_de_rede(erro, acao):
+    """Traduz falhas de rede ao falar com o GitHub em mensagens que um usuário leigo entende.
+
+    Args:
+        erro (BaseException): exceção do ``urllib`` ou do socket.
+        acao (str): o que estava sendo feito ("verificar a versão", "baixar a atualização").
+
+    Returns:
+        ErroAtualizacao: exceção pronta para ser levantada.
+    """
+    if isinstance(erro, urllib.error.HTTPError):
+        if erro.code in (403, 429):
+            mensagem = ("O GitHub limitou temporariamente as consultas deste computador "
+                        "(sem login, são 60 por hora). Espere alguns minutos e tente de novo.")
+        elif erro.code == 404:
+            mensagem = "Não encontrei o programa no GitHub. Ele pode ter mudado de endereço."
+        elif erro.code >= 500:
+            mensagem = "O GitHub está com problemas agora. Tente de novo mais tarde."
+        else:
+            mensagem = f"O GitHub recusou o pedido para {acao} (erro {erro.code})."
+        return ErroAtualizacao(_com_detalhe(mensagem, erro))
+    motivo = getattr(erro, "reason", erro)
+    if isinstance(erro, TimeoutError) or isinstance(motivo, TimeoutError):
+        return ErroAtualizacao(_com_detalhe(
+            f"O GitHub demorou demais para responder ao {acao}. Verifique a internet e tente de novo.", erro))
+    return ErroAtualizacao(_com_detalhe(
+        f"Não foi possível conectar ao GitHub para {acao}. Verifique se o computador está com internet "
+        "e tente de novo.", erro))
+
+
+# Falhas de conexão (HTTPError e URLError herdam de OSError, mas OSError sozinho também cobre disco
+# cheio, que não deve virar "sem internet": por isso a lista é explícita).
+_ERROS_DE_REDE = (urllib.error.URLError, TimeoutError, ConnectionError)
 
 
 def _pasta_app(pasta_app=None):
@@ -111,11 +162,17 @@ def commit_remoto(timeout=15):
             "User-Agent": config.NOME_APP,
         },
     )
-    with urllib.request.urlopen(pedido, timeout=timeout) as resposta:
-        dados = json.load(resposta)
-    sha = dados.get("sha")
+    try:
+        with urllib.request.urlopen(pedido, timeout=timeout) as resposta:
+            dados = json.load(resposta)
+    except _ERROS_DE_REDE as erro:
+        raise _erro_de_rede(erro, "verificar a versão") from erro
+    except ValueError as erro:
+        raise ErroAtualizacao(_com_detalhe("O GitHub respondeu de um jeito inesperado. Tente de novo mais tarde.",
+                                           erro)) from erro
+    sha = dados.get("sha") if isinstance(dados, dict) else None
     if not sha:
-        raise RuntimeError("O GitHub não retornou a versão mais recente.")
+        raise ErroAtualizacao("O GitHub não informou qual é a versão mais recente. Tente de novo mais tarde.")
     return sha
 
 
@@ -138,8 +195,11 @@ def verificar_atualizacao(pasta_app=None, consultar_commit=commit_remoto):
 def baixar_arquivo_fonte(destino, commit=None, timeout=60):
     """Baixa o zip do commit informado (ou da ``main``) do GitHub para ``destino``."""
     url = URL_FONTE_ZIP if not commit else f"https://github.com/{REPOSITORIO}/archive/{commit}.zip"
-    with _abrir_url(url, timeout=timeout) as resposta, open(destino, "wb") as arquivo:
-        shutil.copyfileobj(resposta, arquivo)
+    try:
+        with _abrir_url(url, timeout=timeout) as resposta, open(destino, "wb") as arquivo:
+            shutil.copyfileobj(resposta, arquivo)
+    except _ERROS_DE_REDE as erro:
+        raise _erro_de_rede(erro, "baixar a atualização") from erro
 
 
 def _extrair_zip_fonte(caminho_zip, destino):
@@ -158,15 +218,31 @@ def _extrair_zip_fonte(caminho_zip, destino):
     return os.path.join(destino, raiz)
 
 
-def _instalar_dependencias(requirements):
-    """Atualiza o ambiente Python do app com o ``requirements.txt`` novo."""
+def _instalar_dependencias(requirements, executar=subprocess.run, tempo_maximo=TEMPO_MAXIMO_DEPENDENCIAS):
+    """Atualiza o ambiente Python do app com o ``requirements.txt`` novo.
+
+    Args:
+        requirements (str): caminho do ``requirements.txt`` da versão nova.
+        executar (Callable): ``subprocess.run`` (injetável para testes).
+        tempo_maximo (int): segundos até desistir do pip.
+
+    Raises:
+        ErroAtualizacao: o pip falhou ou passou do tempo; o código do app ainda não foi trocado.
+    """
     comando = [sys.executable, "-m", "pip", "install", "--upgrade", "-r", requirements,
                "--quiet", "--disable-pip-version-check"]
-    resultado = subprocess.run(comando, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
+    try:
+        resultado = executar(comando, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=tempo_maximo, creationflags=_SEM_JANELA)
+    except subprocess.TimeoutExpired as erro:
+        raise ErroAtualizacao(
+            f"A atualização das bibliotecas passou de {tempo_maximo // 60} minutos e foi interrompida. "
+            "Verifique a internet e tente de novo. O programa continua na versão anterior.") from erro
     if resultado.returncode != 0:
         detalhe = (resultado.stderr or resultado.stdout or "").strip()[-300:]
-        raise RuntimeError(f"A atualização das dependências falhou: {detalhe}")
+        raise ErroAtualizacao(_com_detalhe(
+            "Não foi possível atualizar as bibliotecas do programa. Verifique a internet e tente de novo. "
+            "O programa continua na versão anterior.", detalhe))
 
 
 def _remover(caminho):
@@ -256,3 +332,27 @@ def atualizar(pasta_app=None, fonte=None, commit=None, instalar_dependencias=Non
         baixar_arquivo_fonte(caminho_zip, commit=commit)
         raiz = _extrair_zip_fonte(caminho_zip, temp)
         return _atualizar_com_fonte(pasta, raiz, commit, instalar_dependencias)
+
+
+def reiniciar(pasta_app=None, executar=subprocess.Popen):
+    """Abre uma nova instância do app (já com o código atualizado).
+
+    Quem chama fecha a janela atual logo em seguida: o processo antigo ainda tem o código e as
+    bibliotecas da versão anterior carregados na memória.
+
+    Args:
+        pasta_app (str | None): pasta do app (padrão: ``config.pasta_da_aplicacao()``).
+        executar (Callable): ``subprocess.Popen`` (injetável para testes).
+
+    Raises:
+        ErroAtualizacao: não foi possível abrir o programa de novo.
+    """
+    pasta = _pasta_app(pasta_app)
+    principal = os.path.join(pasta, "main.py")
+    if not os.path.exists(principal):
+        raise ErroAtualizacao("Não encontrei o programa para abrir de novo. Abra pelo atalho.")
+    try:
+        executar([sys.executable, principal], cwd=pasta, close_fds=True, creationflags=_SEM_JANELA)
+    except OSError as erro:
+        raise ErroAtualizacao(_com_detalhe("Não consegui abrir o programa de novo. Abra pelo atalho.",
+                                           erro)) from erro

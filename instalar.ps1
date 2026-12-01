@@ -250,6 +250,9 @@ function Criar-Atalhos([string]$exe, [string]$argumentos) {
         $atalho.Arguments = $argumentos
         $atalho.WorkingDirectory = $PastaInstalacao
         $atalho.Description = 'Baixar videos/audios do YouTube e transcrever audio'
+        # Sem IconLocation o Windows usa o icone do pythonw.exe (a "cobrinha" do Python).
+        $icone = Join-Path $PastaInstalacao 'analisador\assets\icone.ico'
+        if (Test-Path $icone) { $atalho.IconLocation = "$icone,0" }
         $atalho.Save()
     }
     Ok 'Atalhos criados na Area de Trabalho e no Menu Iniciar'
@@ -277,7 +280,7 @@ function Registrar-Desinstalador([string]$exe) {
     New-Item -Path $ChaveRegistro -Force | Out-Null
     $valores = @{
         DisplayName     = $NomeAtalho
-        DisplayIcon     = $exe
+        DisplayIcon     = (Join-Path $PastaInstalacao 'analisador\assets\icone.ico')
         Publisher       = 'Luiz Carlos'
         InstallLocation = $PastaInstalacao
         UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$desinstalador`""
