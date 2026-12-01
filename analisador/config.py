@@ -144,6 +144,35 @@ def configurar_ffmpeg_local(pasta_app=None):
     return True
 
 
+ID_APP_WINDOWS = "LuixCarlos.CaniveteDigital"
+
+
+def definir_id_do_app_windows(shell32=None):
+    """Faz a barra de tarefas do Windows mostrar o ícone do app, e não o do Python.
+
+    Aberto pelo ``pythonw.exe``, o Windows agrupa a janela com o próprio Python e
+    usa o ícone dele na barra de tarefas. Um AppUserModelID próprio separa o app.
+
+    Args:
+        shell32: objeto com ``SetCurrentProcessExplicitAppUserModelID`` (injetável nos
+            testes); por padrão, ``ctypes.windll.shell32``.
+
+    Returns:
+        bool: True se o ID foi definido; False fora do Windows ou se a chamada falhar.
+    """
+    if os.name != "nt" and shell32 is None:
+        return False
+    try:
+        if shell32 is None:
+            import ctypes
+
+            shell32 = ctypes.windll.shell32
+        shell32.SetCurrentProcessExplicitAppUserModelID(ID_APP_WINDOWS)
+        return True
+    except (AttributeError, OSError):
+        return False  # só estética: o app funciona sem isso
+
+
 def ocultar_janelas_de_console():
     """No .exe do Windows, impede que node/ffmpeg abram janelas pretas de terminal.
 

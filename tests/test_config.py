@@ -3,6 +3,7 @@ import sys
 
 import pytest
 
+from analisador import config
 from analisador.config import (
     NOME_APP,
     PASTA_BASE,
@@ -91,3 +92,29 @@ def test_falha_ao_migrar_nao_derruba_o_app(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "rename", renomear_bloqueado)
     assert migrar_pasta_antiga(str(tmp_path / "nova"), str(antiga)) is False
+
+
+class _Shell32Falso:
+    def __init__(self, erro=None):
+        self.ids = []
+        self.erro = erro
+
+    def SetCurrentProcessExplicitAppUserModelID(self, id_app):
+        if self.erro:
+            raise self.erro
+        self.ids.append(id_app)
+
+
+def test_definir_id_do_app_windows_usa_id_proprio():
+    shell32 = _Shell32Falso()
+    assert config.definir_id_do_app_windows(shell32) is True
+    assert shell32.ids == [config.ID_APP_WINDOWS]
+
+
+def test_definir_id_do_app_windows_ignora_falha():
+    assert config.definir_id_do_app_windows(_Shell32Falso(erro=OSError("negado"))) is False
+
+
+def test_definir_id_do_app_windows_fora_do_windows_nao_faz_nada(monkeypatch):
+    monkeypatch.setattr(config.os, "name", "posix")
+    assert config.definir_id_do_app_windows() is False

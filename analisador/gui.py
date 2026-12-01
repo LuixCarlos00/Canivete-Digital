@@ -996,6 +996,7 @@ def main():
     config.migrar_pasta_antiga()
     config.configurar_ffmpeg_local()
     config.ocultar_janelas_de_console()
+    config.definir_id_do_app_windows()
     limpar_sobras_temporarias()
     root = tk.Tk()
     Aplicacao(root)

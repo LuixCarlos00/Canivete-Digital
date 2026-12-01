@@ -182,7 +182,7 @@ Type=Application
 Name=$NOME_ATALHO
 Comment=Baixar videos e audios do YouTube, transcrever falas e converter PDFs
 Exec="$LANCADOR"
-Icon=applications-utilities
+Icon=$PASTA_APP/analisador/assets/icone.png
 Terminal=false
 Categories=AudioVideo;Office;Utility;
 EOF
