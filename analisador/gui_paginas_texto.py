@@ -11,7 +11,15 @@ from .gui_componentes import Info
 from .lote_transcricao import TIPO_ARQUIVO, TIPO_LINK, ItemTranscricao, TranscritorEmLote
 from .resumo import MODO_CLAUDE, MODO_LOCAL, ErroResumo, Resumidor, ResumoCancelado, chave_do_ambiente
 from .transcricao_youtube import ORIGEM_LEGENDA
-from .transcriber import MOTOR_GOOGLE, MOTORES_TRANSCRICAO, TranscricaoCancelada, whisper_instalado
+from .transcriber import (
+    MOTOR_GOOGLE,
+    MOTORES_TRANSCRICAO,
+    TAMANHO_APROXIMADO_WHISPER,
+    InstaladorWhisper,
+    TranscricaoCancelada,
+    WhisperIndisponivel,
+    whisper_instalado,
+)
 from .utilitarios import (
     TAMANHO_MAXIMO_SENHA,
     TAMANHO_MINIMO_SENHA,
@@ -85,12 +93,15 @@ class PaginasTextoMixin:
                      "Usado em arquivos de áudio e em vídeos sem legenda.\n\n"
                      "Google: precisa de internet; trechos com muito ruído podem se perder.\n"
                      "Whisper: roda no próprio computador, sem internet, e já pontua o texto. "
-                     "Tiny é mais rápido; Base é mais preciso. Precisa do pacote opcional faster-whisper; "
-                     "na primeira vez baixa o modelo (75 a 145 MB).", estilo="TLabel") \
+                     "Tiny é mais rápido; Base é mais preciso. Na primeira vez que for escolhido, o programa "
+                     "oferece baixar o complemento (faster-whisper); na primeira transcrição baixa "
+                     "também o modelo (75 a 145 MB).", estilo="TLabel") \
             .grid(row=1, column=0, sticky="w", pady=(10, 0))
         self.motor_transcricao = tk.StringVar(value=MOTORES_TRANSCRICAO[MOTOR_GOOGLE])
-        ttk.Combobox(opcoes, textvariable=self.motor_transcricao, values=list(MOTORES_TRANSCRICAO.values()),
-                     state="readonly", width=38).grid(row=1, column=1, sticky="w", padx=(10, 0), pady=(10, 0))
+        combo_motor = ttk.Combobox(opcoes, textvariable=self.motor_transcricao,
+                                   values=list(MOTORES_TRANSCRICAO.values()), state="readonly", width=38)
+        combo_motor.grid(row=1, column=1, sticky="w", padx=(10, 0), pady=(10, 0))
+        combo_motor.bind("<<ComboboxSelected>>", lambda _e: self._oferecer_whisper())
 
         cabecalho = ttk.Frame(c, style="Painel.TFrame")
         cabecalho.grid(row=3, column=0, sticky="ew", pady=(20, 6))
@@ -176,6 +187,43 @@ class PaginasTextoMixin:
         rotulo = self.motor_transcricao.get()
         return next((chave for chave, texto in MOTORES_TRANSCRICAO.items() if texto == rotulo), MOTOR_GOOGLE)
 
+    def _oferecer_whisper(self):
+        """Se o Whisper foi escolhido e falta o complemento, pergunta se pode instalar e instala.
+
+        Quem não quiser instalar volta para o Google, para a tela não ficar numa opção que não funciona.
+        """
+        if self._motor_escolhido() == MOTOR_GOOGLE or whisper_instalado() or "transcrever" in self._tarefas:
+            return
+        quer = messagebox.askyesno(
+            "Baixar o Whisper?",
+            "Para transcrever sem internet, o programa precisa baixar o complemento Whisper "
+            f"({TAMANHO_APROXIMADO_WHISPER}). Isso é feito uma vez só.\n\n"
+            "Deseja instalar agora?")
+        if not quer:
+            self.motor_transcricao.set(MOTORES_TRANSCRICAO[MOTOR_GOOGLE])
+            return
+        instalador = InstaladorWhisper()
+
+        def trabalho():
+            try:
+                instalador.instalar()
+            except TranscricaoCancelada:
+                self._na_ui(self.motor_transcricao.set, MOTORES_TRANSCRICAO[MOTOR_GOOGLE])
+                self._na_ui(messagebox.showinfo, "Cancelado", "A instalação do Whisper foi cancelada.")
+                return
+            except WhisperIndisponivel as erro:
+                self._na_ui(self.motor_transcricao.set, MOTORES_TRANSCRICAO[MOTOR_GOOGLE])
+                self._na_ui(messagebox.showerror, "Não foi possível instalar", str(erro))
+                return
+            self._na_ui(messagebox.showinfo, "Whisper instalado",
+                        "Pronto! O Whisper foi instalado. Agora é só clicar em Transcrever.\n\n"
+                        "Na primeira transcrição o modelo de voz ainda é baixado da internet; "
+                        "depois funciona sem internet.")
+
+        self._iniciar_tarefa(instalador, trabalho, chave="transcrever", indeterminado=True)
+        if "transcrever" in self._tarefas:
+            self._paginas["transcrever"].status.configure(text="Instalando o Whisper...")
+
     def _transcrever(self):
         itens = self.lista_transcrever.valores
         if not itens:
@@ -185,12 +233,7 @@ class PaginasTextoMixin:
         usar_legendas = self.usar_legendas.get()  # lido aqui: variáveis Tk só na thread principal
         motor = self._motor_escolhido()
         if motor != MOTOR_GOOGLE and not whisper_instalado():
-            messagebox.showwarning(
-                "Whisper não instalado",
-                "A transcrição offline precisa do pacote faster-whisper, que é opcional.\n\n"
-                "Instale com:\n    pip install faster-whisper\n\n"
-                "(ou: pip install -r requirements-opcional.txt). Na primeira transcrição o modelo "
-                "é baixado da internet; depois funciona offline.")
+            self._oferecer_whisper()
             return
         lote = TranscritorEmLote(config.PASTA_TRANSCRICOES, motor=motor)
         ao_iniciar_item, ao_status, ao_progredir = self._progresso_em_lote()

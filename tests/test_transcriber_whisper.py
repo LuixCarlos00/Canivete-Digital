@@ -9,6 +9,8 @@ from analisador.transcriber import (
     MOTOR_WHISPER_BASE,
     MOTOR_WHISPER_TINY,
     MOTORES_TRANSCRICAO,
+    PACOTE_WHISPER,
+    InstaladorWhisper,
     TranscricaoCancelada,
     TranscritorWhisper,
     WhisperIndisponivel,
@@ -87,8 +89,86 @@ def test_sem_faster_whisper_mensagem_clara(monkeypatch):
             raise ImportError(nome)
         return original(nome, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", importar)
-    with pytest.raises(WhisperIndisponivel, match="pip install faster-whisper"):
+    with pytest.raises(WhisperIndisponivel, match="não está instalado"):
         _criar_modelo_whisper("tiny")
+
+
+class _ProcessoFalso:
+    """Imita o Popen do pip: termina depois de ``voltas`` verificações com ``codigo``."""
+
+    def __init__(self, codigo=0, saida="", voltas=1):
+        self.codigo, self.voltas, self.morto = codigo, voltas, False
+        self.stdout = SimpleNamespace(read=lambda: saida)
+        self.returncode = None
+
+    def poll(self):
+        if self.morto:
+            return -9
+        self.voltas -= 1
+        if self.voltas < 0:
+            self.returncode = self.codigo
+            return self.codigo
+        return None
+
+    def kill(self):
+        self.morto = True
+
+
+def _instalador(processo, **kwargs):
+    comandos = []
+
+    def abrir(comando, **_opcoes):
+        comandos.append(comando)
+        return processo
+    return InstaladorWhisper(abrir_processo=abrir, executavel="python-do-app", congelado=False, **kwargs), comandos
+
+
+def test_instalar_whisper_roda_pip_no_python_do_app(monkeypatch):
+    monkeypatch.setattr("analisador.transcriber._INTERVALO_VERIFICACAO_S", 0)
+    instalador, comandos = _instalador(_ProcessoFalso(voltas=2))
+    instalador.instalar()
+    assert comandos[0][:5] == ["python-do-app", "-m", "pip", "install", PACOTE_WHISPER]
+
+
+def test_instalar_whisper_falha_do_pip_vira_mensagem_clara():
+    instalador, _ = _instalador(_ProcessoFalso(codigo=1, saida="ERROR: No matching distribution"))
+    with pytest.raises(WhisperIndisponivel, match="Verifique a internet") as erro:
+        instalador.instalar()
+    assert "No matching distribution" in str(erro.value)
+
+
+def test_instalar_whisper_na_versao_portatil_nao_tenta():
+    instalador = InstaladorWhisper(abrir_processo=lambda *a, **k: pytest.fail("não deveria rodar"),
+                                   congelado=True)
+    with pytest.raises(WhisperIndisponivel, match="portátil"):
+        instalador.instalar()
+
+
+def test_instalar_whisper_cancelado_encerra_o_pip(monkeypatch):
+    monkeypatch.setattr("analisador.transcriber._INTERVALO_VERIFICACAO_S", 0)
+    processo = _ProcessoFalso(voltas=10**6)
+    instalador, _ = _instalador(processo)
+    instalador.cancelar()
+    with pytest.raises(TranscricaoCancelada):
+        instalador.instalar()
+    assert processo.morto
+
+
+def test_instalar_whisper_passou_do_tempo(monkeypatch):
+    monkeypatch.setattr("analisador.transcriber._INTERVALO_VERIFICACAO_S", 0)
+    processo = _ProcessoFalso(voltas=10**6)
+    instalador, _ = _instalador(processo, tempo_maximo=0)
+    with pytest.raises(WhisperIndisponivel, match="passou de"):
+        instalador.instalar()
+    assert processo.morto
+
+
+def test_instalar_whisper_sem_python_para_rodar():
+    def abrir(*_a, **_k):
+        raise FileNotFoundError("python-do-app")
+    instalador = InstaladorWhisper(abrir_processo=abrir, congelado=False)
+    with pytest.raises(WhisperIndisponivel, match="iniciar a instalação"):
+        instalador.instalar()
 
 
 def test_whisper_instalado_retorna_bool():

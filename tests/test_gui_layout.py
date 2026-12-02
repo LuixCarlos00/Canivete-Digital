@@ -224,3 +224,61 @@ def test_menu_ganha_rolagem_quando_os_grupos_abertos_nao_cabem(app):
         app._alternar_grupo(grupo, aberto=False)
     app.root.update()
     assert not app.menu_rolagem.winfo_ismapped() and app.menu_canvas.yview()[0] == 0.0
+
+
+def _escolher_whisper(app):
+    from analisador.transcriber import MOTOR_WHISPER_TINY, MOTORES_TRANSCRICAO
+    app.motor_transcricao.set(MOTORES_TRANSCRICAO[MOTOR_WHISPER_TINY])
+
+
+def test_whisper_sem_complemento_recusado_volta_para_google(app, monkeypatch):
+    from analisador import gui_paginas_texto
+    from analisador.transcriber import MOTOR_GOOGLE
+    perguntas = []
+    monkeypatch.setattr(gui_paginas_texto, "whisper_instalado", lambda: False)
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a: perguntas.append(a) or False)
+    _escolher_whisper(app)
+    app._oferecer_whisper()
+    assert perguntas and "pip" not in perguntas[0][1] and "instalar" in perguntas[0][1]
+    assert app._motor_escolhido() == MOTOR_GOOGLE and not app._tarefas
+
+
+def test_whisper_sem_complemento_aceito_instala_pela_tela(app, monkeypatch):
+    from analisador import gui_paginas_texto
+    instalacoes, avisos = [], []
+
+    class InstaladorFalso:
+        def instalar(self):
+            instalacoes.append(True)
+
+        def cancelar(self):
+            pass
+    monkeypatch.setattr(gui_paginas_texto, "whisper_instalado", lambda: False)
+    monkeypatch.setattr(gui_paginas_texto, "InstaladorWhisper", InstaladorFalso)
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a: True)
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a: avisos.append(a))
+    _escolher_whisper(app)
+    app._oferecer_whisper()
+    assert _esperar(app, lambda: not app._tarefas)
+    assert instalacoes and avisos and avisos[0][0] == "Whisper instalado"
+
+
+def test_falha_ao_instalar_whisper_avisa_e_volta_para_google(app, monkeypatch):
+    from analisador import gui_paginas_texto
+    from analisador.transcriber import MOTOR_GOOGLE, WhisperIndisponivel
+    erros = []
+
+    class InstaladorQueFalha:
+        def instalar(self):
+            raise WhisperIndisponivel("Sem internet.")
+
+        def cancelar(self):
+            pass
+    monkeypatch.setattr(gui_paginas_texto, "whisper_instalado", lambda: False)
+    monkeypatch.setattr(gui_paginas_texto, "InstaladorWhisper", InstaladorQueFalha)
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a: True)
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *a: erros.append(a))
+    _escolher_whisper(app)
+    app._oferecer_whisper()
+    assert _esperar(app, lambda: not app._tarefas)
+    assert erros and "Sem internet." in erros[0][1] and app._motor_escolhido() == MOTOR_GOOGLE

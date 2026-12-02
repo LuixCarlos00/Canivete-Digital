@@ -169,7 +169,7 @@ Usa o ffmpeg que o instalador já coloca junto do programa. Barra de progresso r
 - O áudio é dividido em trechos **cortados nas pausas da fala**, para nenhuma palavra ser partida ao meio, e é lido já em qualidade de voz (mono, 16 kHz), o que permite transcrever aulas de horas sem pesar na memória.
 - Para links, **não é preciso baixar o áudio antes**. Se o vídeo tiver **legenda em português**, o texto sai na hora. Se não tiver, o programa baixa o áudio em segundo plano, transcreve e apaga o áudio.
 - Cada transcrição vira um `.txt` com o título do vídeo (ou o nome do arquivo) e também aparece na tela, com o botão **Copiar texto**.
-- **Reconhecimento de voz**: escolha entre **Google** (online) e **Whisper tiny/base** (offline, roda no computador e já devolve o texto pontuado). O Whisper é opcional: instale com `pip install faster-whisper`; na primeira vez o modelo é baixado (~75 MB o tiny, ~145 MB o base) e depois funciona sem internet.
+- **Reconhecimento de voz**: escolha entre **Google** (online) e **Whisper tiny/base** (offline, roda no computador e já devolve o texto pontuado). O Whisper é opcional: ao escolhê-lo pela primeira vez, o app pergunta se pode baixar o complemento (~100 MB) e instala sozinho; na primeira vez o modelo é baixado (~75 MB o tiny, ~145 MB o base) e depois funciona sem internet.
 - **Resumir texto**: resume o que está no Resultado e salva um `Resumo_<data>.txt`. Dois modos: **Local** (sem internet; escolhe as frases mais importantes do próprio texto) ou **Claude** (IA da Anthropic, com a **sua** chave de API; precisa de `pip install anthropic`). A chave não é salva: o campo já vem preenchido se a variável de ambiente `ANTHROPIC_API_KEY` existir.
 
 ### Documentos PDF

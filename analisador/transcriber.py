@@ -1,9 +1,13 @@
 """Transcrição de arquivos de áudio usando o reconhecimento de fala do Google."""
 
+import importlib
 import io
+import os
 import shutil
 import subprocess
+import sys
 import threading
+import time
 
 from .config import IDIOMA_TRANSCRICAO, TAMANHO_TRECHO_MS
 
@@ -216,6 +220,82 @@ def whisper_instalado():
     return importlib.util.find_spec("faster_whisper") is not None
 
 
+PACOTE_WHISPER = "faster-whisper>=1.0"
+TAMANHO_APROXIMADO_WHISPER = "cerca de 100 MB"
+# Numa conexão lenta o pip leva minutos; sem limite, uma rede travada deixaria a tela presa.
+TEMPO_MAXIMO_INSTALACAO_S = 20 * 60
+_INTERVALO_VERIFICACAO_S = 0.3
+# CREATE_NO_WINDOW no Windows: evita a janela preta do pip piscar na tela.
+_SEM_JANELA = 0x08000000 if os.name == "nt" else 0
+
+
+class InstaladorWhisper:
+    """Instala o complemento faster-whisper no ambiente Python do próprio app (via pip).
+
+    Tem ``cancelar()`` para a tela poder interromper a instalação pelo botão Cancelar.
+
+    Args:
+        abrir_processo (Callable): ``subprocess.Popen`` (injetável para testes).
+        tempo_maximo (float): segundos até desistir do pip.
+        executavel (str): Python que recebe o pacote (padrão: o que roda o app).
+        congelado (bool | None): True na versão portátil (PyInstaller); None = detectar.
+    """
+
+    def __init__(self, abrir_processo=subprocess.Popen, tempo_maximo=TEMPO_MAXIMO_INSTALACAO_S,
+                 executavel=None, congelado=None):
+        self._abrir_processo = abrir_processo
+        self._tempo_maximo = tempo_maximo
+        self._executavel = executavel or sys.executable
+        self._congelado = getattr(sys, "frozen", False) if congelado is None else congelado
+        self._cancelado = threading.Event()
+
+    def cancelar(self):
+        """Pede para interromper a instalação (o pip é encerrado na próxima verificação)."""
+        self._cancelado.set()
+
+    def instalar(self):
+        """Baixa e instala o faster-whisper; bloqueia até terminar.
+
+        Raises:
+            WhisperIndisponivel: versão portátil, pip falhou, sem internet ou passou do tempo.
+            TranscricaoCancelada: o usuário cancelou.
+        """
+        if self._congelado:
+            # O .exe portátil não tem pip nem onde guardar pacotes novos.
+            raise WhisperIndisponivel(
+                "Esta é a versão portátil do programa, que não consegue instalar complementos. "
+                "Para usar o Whisper, instale o programa pelo instalador.")
+        comando = [self._executavel, "-m", "pip", "install", PACOTE_WHISPER,
+                   "--quiet", "--disable-pip-version-check"]
+        try:
+            processo = self._abrir_processo(comando, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                            text=True, encoding="utf-8", errors="replace",
+                                            creationflags=_SEM_JANELA)
+        except OSError as erro:
+            raise WhisperIndisponivel(
+                f"Não foi possível iniciar a instalação do Whisper.\n\nDetalhe técnico: {erro}") from erro
+
+        inicio = time.monotonic()
+        while processo.poll() is None:
+            if self._cancelado.is_set():
+                processo.kill()
+                raise TranscricaoCancelada("Instalação cancelada.")
+            if time.monotonic() - inicio > self._tempo_maximo:
+                processo.kill()
+                raise WhisperIndisponivel(
+                    f"A instalação do Whisper passou de {int(self._tempo_maximo // 60)} minutos e foi "
+                    "interrompida. Verifique a internet e tente de novo.")
+            time.sleep(_INTERVALO_VERIFICACAO_S)
+
+        saida = (processo.stdout.read() if processo.stdout else "") or ""
+        if processo.returncode != 0:
+            raise WhisperIndisponivel(
+                "Não foi possível instalar o Whisper. Verifique a internet e tente de novo."
+                f"\n\nDetalhe técnico: {saida.strip()[-300:]}")
+        # Sem isso o Python continua achando que o pacote não existe até reabrir o app.
+        importlib.invalidate_caches()
+
+
 def _criar_modelo_whisper(nome_modelo):
     """Carrega o modelo Whisper na CPU (int8: leve e rápido em qualquer computador).
 
@@ -226,8 +306,8 @@ def _criar_modelo_whisper(nome_modelo):
         from faster_whisper import WhisperModel
     except ImportError as erro:
         raise WhisperIndisponivel(
-            "A transcrição offline precisa do pacote faster-whisper. "
-            "Instale com: pip install faster-whisper") from erro
+            "O complemento Whisper não está instalado. Escolha uma opção Whisper na tela "
+            "Transcrever e aceite a instalação.") from erro
     return WhisperModel(nome_modelo, device="cpu", compute_type="int8")
 
 
