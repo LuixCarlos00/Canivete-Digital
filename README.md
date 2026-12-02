@@ -130,6 +130,38 @@ Para passar opções no modo "um comando só", use `bash -s --` antes delas:
 curl -fsSL https://raw.githubusercontent.com/LuixCarlos00/Canivete-Digital/main/instalar.sh | bash -s -- --sem-sistema
 ```
 
+### Versão de avaliação (para emprestar a alguém)
+
+Dá para instalar uma versão que **abre só um número limitado de vezes** (ex.: 3) e, ao ser fechada
+no último uso, **remove a si mesma** do computador. Basta acrescentar o número de usos ao comando
+de instalação:
+
+- **Windows (PowerShell):**
+
+  ```powershell
+  $env:CANIVETE_USOS=3; irm https://raw.githubusercontent.com/LuixCarlos00/Canivete-Digital/main/instalar.ps1 | iex
+  ```
+
+- **Linux/macOS:**
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/LuixCarlos00/Canivete-Digital/main/instalar.sh | bash -s -- --usos 3
+  ```
+
+Como funciona para quem recebe:
+
+- Cada vez que o programa é **aberto** conta um uso (a reabertura automática depois de "Atualizar" não conta).
+- O rodapé mostra sempre **"Versão de avaliação: uso 2 de 3"**.
+- No último uso, o programa avisa ao abrir e pede confirmação ao fechar; depois de fechado, ele é
+  removido (pasta do programa, atalhos e a entrada em "Aplicativos instalados").
+- **Os arquivos que a pessoa gerou** (pasta `Downloads/Canivete Digital`) **não são apagados**, e o
+  Python/ffmpeg instalados no sistema também ficam (outros programas podem usar).
+- Se o computador desligar antes da remoção, ela acontece na próxima vez que o programa for aberto.
+
+> É uma trava simples, que vive no próprio computador: quem reinstalar pelo comando normal (sem o
+> número de usos) recebe a versão completa. Reinstalar com o mesmo comando de avaliação não zera o
+> contador de uma instalação que ainda existe.
+
 ### Desinstalar
 
 - **Windows:** Configurações → Aplicativos instalados → *Canivete Digital* → Desinstalar
@@ -264,6 +296,7 @@ analisador/
   gui_paginas_midia.py   # telas de vídeo e áudio
   gui_paginas_texto.py   # transcrição (com resumo) e utilitários
   gui_paginas_documentos.py # telas de PDF e de imagens
+  avaliacao.py           # versão de avaliação: contador de usos e auto-remoção no último uso
   gui_previa.py          # prévia do corte: linha do tempo arrastável, quadros de início/fim e "Assistir trecho"
 tests/                   # testes unitários (pytest), sem acesso à rede
 instalar.ps1 / .bat      # instalador Windows (gera .exe com PyInstaller)

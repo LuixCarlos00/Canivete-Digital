@@ -17,7 +17,7 @@ import traceback
 from dataclasses import dataclass, field
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-from . import arrastar, atualizador, config
+from . import arrastar, atualizador, avaliacao, config
 from .downloader import limpar_sobras_temporarias
 from .ferramentas_pdf import ConversaoCancelada
 from .gui_componentes import PALETAS, Info, ListaDeItens
@@ -112,12 +112,15 @@ class _GrupoMenu:
 class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
     """Janela principal: menu lateral à esquerda, a ferramenta escolhida à direita."""
 
-    def __init__(self, root):
+    def __init__(self, root, avaliacao_atual=None):
         """
         Args:
             root (tk.Tk): janela raiz do Tkinter.
+            avaliacao_atual (EstadoAvaliacao | None): versão de avaliação (None = versão completa).
         """
         self.root = root
+        self.avaliacao = avaliacao_atual
+        self._reiniciou = False  # fechou para reabrir atualizado (não é o fim do uso)
         self._fila_ui = queue.Queue()
         # Uma tarefa por tela (chave da tela -> (tarefa, thread)): as ferramentas trabalham ao mesmo
         # tempo, independentes; só a tela ocupada fica travada.
@@ -149,6 +152,8 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
         self._montar_layout()
         self._aplicar_tema()
         self._mostrar_pagina("inicio")  # grupos começam fechados: abre na tela de boas-vindas
+        if self.avaliacao is not None and self.avaliacao.ultimo_uso:
+            self.root.after(600, self._avisar_ultimo_uso)
         self.root.after(INTERVALO_FILA_MS, self._processar_fila_ui)
 
     def _definir_icone(self, root):
@@ -542,6 +547,11 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
         rodape.columnconfigure(0, weight=1)
         self.label_status = ttk.Label(rodape, text="Pronto.", style="Suave.TLabel")
         self.label_status.grid(row=0, column=0, sticky="w")
+        if self.avaliacao is not None:
+            # Sempre à vista: quem recebeu a versão de avaliação sabe quantos usos tem.
+            texto = self.avaliacao.texto + ("  ·  último uso" if self.avaliacao.ultimo_uso else "")
+            self.label_avaliacao = ttk.Label(rodape, text=texto, style="Avaliacao.TLabel")
+            self.label_avaliacao.grid(row=0, column=1, sticky="e", padx=(12, 0))
         geral = ttk.Frame(rodape, style="Painel.TFrame")
         geral.grid(row=0, column=3, sticky="e", padx=(20, 0))
         self.botao_tema = ttk.Button(geral, text="Modo escuro", style="Pequeno.TButton", command=self._alternar_tema)
@@ -594,6 +604,7 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
         e.configure("Pequeno.TLabel", foreground=c["suave"], font=self.fonte_pequena)
         e.configure("Link.TLabel", foreground=c["destaque"], font=self.fonte_link)
         e.configure("Vazio.TLabel", background=c["campo"], foreground=c["suave"])
+        e.configure("Avaliacao.TLabel", foreground=c["menu_ativo"], font=self.fonte_grupo)
 
         e.configure("TButton", padding=(14, 6), background=c["painel"], foreground=c["texto"], relief="solid")
         e.map("TButton", background=[("disabled", c["painel"]), ("pressed", c["lateral_selecao"]),
@@ -846,11 +857,26 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
         except Exception as erro:  # noqa: BLE001 - falha ao reabrir vira orientação ao usuário
             messagebox.showerror("Não foi possível reiniciar", mensagem_de_erro_amigavel(erro))
             return
+        self._reiniciou = True
         self.root.destroy()
+
+    def _avisar_ultimo_uso(self):
+        messagebox.showinfo(
+            "Último uso da versão de avaliação",
+            f"Este é o último dos {self.avaliacao.total} usos desta versão de avaliação.\n\n"
+            "Quando você fechar o programa, ele será removido deste computador.\n"
+            "Os arquivos que você gerou (pasta Downloads/Canivete Digital) continuam com você.")
 
     def _ao_fechar(self):
         if hasattr(self, "previa_corte"):
             self.previa_corte.parar()  # não deixa o player do "Assistir trecho" aberto sozinho
+        estado = getattr(self, "avaliacao", None)
+        if (estado is not None and estado.ultimo_uso and not self._aguardando_reinicio
+                and not messagebox.askokcancel(
+                    "Fechar e remover o programa",
+                    "Este era o último uso da versão de avaliação. Ao fechar, o programa será removido "
+                    "deste computador (seus arquivos em Downloads/Canivete Digital ficam).\n\nFechar agora?")):
+            return
         if self._aguardando_reinicio:
             self.root.destroy()
             return
@@ -1056,6 +1082,19 @@ def main():
     config.ocultar_janelas_de_console()
     config.definir_id_do_app_windows()
     limpar_sobras_temporarias()
+    pasta_app = config.pasta_da_aplicacao()
+    estado = avaliacao.registrar_uso(pasta_app, contar=not avaliacao.foi_reinicio())
     root = tk.Tk()
-    Aplicacao(root)
+    if estado is not None and estado.esgotada:
+        # O último uso terminou sem conseguir se remover (ex.: o PC desligou): remove agora.
+        root.withdraw()
+        messagebox.showinfo("Versão de avaliação encerrada",
+                            "Os usos desta versão de avaliação acabaram, e o programa será removido agora.\n\n"
+                            "Os arquivos que você gerou (pasta Downloads/Canivete Digital) continuam com você.")
+        avaliacao.agendar_remocao(pasta_app)
+        root.destroy()
+        return
+    app = Aplicacao(root, avaliacao_atual=estado)
     root.mainloop()
+    if estado is not None and estado.ultimo_uso and not app._reiniciou:
+        avaliacao.agendar_remocao(pasta_app)

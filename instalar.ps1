@@ -29,8 +29,15 @@
 
     # Gerar tambem o .exe portatil (.zip) para distribuir:
     powershell -ExecutionPolicy Bypass -File instalar.ps1 -GerarPortatil
+
+    # Versao de avaliacao (abre N vezes e, ao fechar no ultimo uso, se remove):
+    $env:CANIVETE_USOS=3; irm https://raw.githubusercontent.com/LuixCarlos00/Canivete-Digital/main/instalar.ps1 | iex
 #>
-param([switch]$Desinstalar, [switch]$GerarPortatil)
+param([switch]$Desinstalar, [switch]$GerarPortatil, [int]$Usos = 0)
+
+# "irm | iex" nao aceita parametros: a versao de avaliacao tambem vem pela variavel CANIVETE_USOS.
+if (-not $Usos -and $env:CANIVETE_USOS) { $Usos = [int]$env:CANIVETE_USOS }
+if ($Usos -lt 0 -or $Usos -gt 100) { throw 'CANIVETE_USOS deve ser um numero de 1 a 100.' }
 
 # Via "irm | iex" o script roda no escopo da janela do usuario: guardamos as preferencias
 # para restaura-las no final e nao alterar o comportamento do PowerShell dele.
@@ -318,7 +325,8 @@ try {
     if (Test-Path $PastaInstalacao) {
         # Reinstalacao: mantem o ffmpeg (~100 MB) e o ambiente Python ja criados; o resto e substituido
         # (inclusive o .exe e a pasta _internal de versoes antigas).
-        Get-ChildItem $PastaInstalacao -Force | Where-Object { $_.Name -notin @('ffmpeg', '.venv') } |
+        # avaliacao.json tambem fica: reinstalar para "consertar" nao zera a versao de avaliacao.
+        Get-ChildItem $PastaInstalacao -Force | Where-Object { $_.Name -notin @('ffmpeg', '.venv', 'avaliacao.json') } |
             Remove-Item -Recurse -Force
     } else {
         New-Item -ItemType Directory -Path $PastaInstalacao | Out-Null
@@ -351,6 +359,11 @@ try {
     $mainPy = Join-Path $PastaInstalacao 'main.py'
     Criar-Atalhos $venvPythonw "`"$mainPy`""
     Registrar-Desinstalador $venvPythonw
+    if ($Usos -gt 0) {
+        # Sem BOM (WriteAllText usa UTF-8 puro): o Python le o JSON direto.
+        [IO.File]::WriteAllText((Join-Path $PastaInstalacao 'avaliacao.json'), "{`"total`": $Usos, `"usados`": 0}")
+        Ok "Versao de avaliacao: $Usos uso(s); ao fechar no ultimo, o programa se remove"
+    }
 
     if ($GerarPortatil) {
         Etapa 'Gerando versao portatil (.exe em .zip) com PyInstaller'

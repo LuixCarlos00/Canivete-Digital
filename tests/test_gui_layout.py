@@ -2,6 +2,8 @@
 
 import os
 import threading
+
+import pytest
 import time
 
 
@@ -224,3 +226,44 @@ def test_menu_ganha_rolagem_quando_os_grupos_abertos_nao_cabem(app):
         app._alternar_grupo(grupo, aberto=False)
     app.root.update()
     assert not app.menu_rolagem.winfo_ismapped() and app.menu_canvas.yview()[0] == 0.0
+
+
+def _app_avaliacao(estado):
+    import tkinter as tk
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem display para abrir janelas")
+    root.withdraw()
+    return gui.Aplicacao(root, avaliacao_atual=estado)
+
+
+def test_avaliacao_mostra_contador_no_rodape():
+    from analisador.avaliacao import EstadoAvaliacao
+
+    app = _app_avaliacao(EstadoAvaliacao(3, 2))
+    try:
+        assert app.label_avaliacao.cget("text") == "Versão de avaliação: uso 2 de 3"
+    finally:
+        app.root.destroy()
+
+
+def test_ultimo_uso_avisa_e_pede_confirmacao_ao_fechar(monkeypatch):
+    from analisador.avaliacao import EstadoAvaliacao
+
+    mostrados, respostas = [], [False, True]
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda titulo, _t: mostrados.append(titulo))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda titulo, _t: (mostrados.append(titulo), respostas.pop(0))[1])
+    app = _app_avaliacao(EstadoAvaliacao(3, 3))
+    assert "último uso" in app.label_avaliacao.cget("text")
+    app._avisar_ultimo_uso()
+    app._ao_fechar()  # respondeu "Cancelar": continua aberto
+    assert app.root.winfo_exists()
+    app._ao_fechar()  # respondeu "OK": fecha
+    assert mostrados == ["Último uso da versão de avaliação", "Fechar e remover o programa",
+                         "Fechar e remover o programa"]
+
+
+def test_versao_completa_nao_mostra_avaliacao(app):
+    assert not hasattr(app, "label_avaliacao")

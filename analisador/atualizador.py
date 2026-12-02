@@ -352,7 +352,8 @@ def reiniciar(pasta_app=None, executar=subprocess.Popen):
     if not os.path.exists(principal):
         raise ErroAtualizacao("Não encontrei o programa para abrir de novo. Abra pelo atalho.")
     try:
-        executar([sys.executable, principal], cwd=pasta, close_fds=True, creationflags=_SEM_JANELA)
+        # "--reinicio": a reabertura pela atualização não conta como uso na versão de avaliação.
+        executar([sys.executable, principal, "--reinicio"], cwd=pasta, close_fds=True, creationflags=_SEM_JANELA)
     except OSError as erro:
         raise ErroAtualizacao(_com_detalhe("Não consegui abrir o programa de novo. Abra pelo atalho.",
                                            erro)) from erro

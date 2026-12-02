@@ -269,7 +269,7 @@ def test_reiniciar_abre_o_main_da_pasta_do_app(tmp_path):
     atualizador.reiniciar(app, executar=lambda comando, **kw: chamadas.append((comando, kw)))
 
     comando, kwargs = chamadas[0]
-    assert comando == [atualizador.sys.executable, os.path.join(app, "main.py")]
+    assert comando == [atualizador.sys.executable, os.path.join(app, "main.py"), "--reinicio"]
     assert kwargs["cwd"] == app
 
 

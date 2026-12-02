@@ -7,6 +7,8 @@
 #   bash instalar.sh
 # Opcoes:
 #   --desinstalar   remove o app (mantem seus downloads e transcricoes)
+#   --usos N        versao de avaliacao: abre N vezes e, ao fechar no ultimo uso, se remove
+#                   (tambem pela variavel CANIVETE_USOS=N)
 #   --sem-sistema   nao instala pacotes do sistema (python3-tk, ffmpeg...), so o app
 #
 # O que ele faz:
@@ -50,13 +52,18 @@ desinstalar() {
 }
 
 SEM_SISTEMA=0
-for arg in "$@"; do
-    case "$arg" in
+USOS="${CANIVETE_USOS:-0}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
         --desinstalar) desinstalar; exit 0 ;;
         --sem-sistema) SEM_SISTEMA=1 ;;
-        *) erro "Opcao desconhecida: $arg" ;;
+        --usos) USOS="${2:-}"; shift ;;
+        --usos=*) USOS="${1#--usos=}" ;;
+        *) erro "Opcao desconhecida: $1" ;;
     esac
+    shift
 done
+[[ "$USOS" =~ ^[0-9]+$ && "$USOS" -le 100 ]] || erro "--usos deve ser um numero de 0 a 100."
 
 # ------------------------------------------------------------ codigo-fonte
 # Rodando via "curl | bash" nao existe arquivo do script: baixa o projeto do GitHub.
@@ -159,6 +166,20 @@ fi
 
 # So agora, com o app novo funcionando, a versao antiga sai: se algo falhar antes, ela continua usavel.
 remover_versao_antiga
+
+# Desinstalador dentro da pasta do app: usado pela versao de avaliacao (e serve para remover a mao).
+{
+    echo '#!/usr/bin/env bash'
+    echo '# Remove o Canivete Digital (mantem seus downloads e transcricoes).'
+    printf 'rm -rf %q %q %q %q %q\n' "$PASTA_APP" "$LANCADOR" "$ARQUIVO_DESKTOP" \
+        "$(pasta_desktop)/canivete-digital.desktop" "$HOME/Desktop/$NOME_ATALHO.command"
+} > "$PASTA_APP/desinstalar.sh"
+chmod +x "$PASTA_APP/desinstalar.sh"
+
+if [[ "$USOS" -gt 0 ]]; then
+    printf '{"total": %d, "usados": 0}\n' "$USOS" > "$PASTA_APP/avaliacao.json"
+    ok "Versao de avaliacao: $USOS uso(s); ao fechar no ultimo, o programa se remove"
+fi
 
 etapa "Criando atalhos"
 mkdir -p "$PASTA_BIN"
