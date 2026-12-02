@@ -11,7 +11,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import traceback
 
+from .download_paralelo import FalhaDownloadParalelo, baixar_em_partes
 from .utils import (
     calcular_percentual,
     caminho_sem_conflito,
@@ -217,19 +219,22 @@ class Downloader:
 
     def __init__(self, youtube_factory=criar_youtube, juntar=juntar_com_ffmpeg,
                  ffmpeg_disponivel=lambda: shutil.which("ffmpeg") is not None,
-                 converter_audio=converter_audio_com_ffmpeg):
+                 converter_audio=converter_audio_com_ffmpeg, baixar_partes=baixar_em_partes):
         """
         Args:
             youtube_factory (Callable[[str, Callable], object]): cria o objeto YouTube.
             juntar (Callable[[str, str, str], None]): junta imagem + áudio.
             ffmpeg_disponivel (Callable[[], bool]): diz se dá para juntar com ffmpeg.
             converter_audio (Callable[[str, str, str], None]): converte áudio para MP3/M4A.
-            Os quatro são injetáveis para testes.
+            baixar_partes (Callable | None): download em várias conexões; None = só o da pytubefix.
+            Todos são injetáveis para testes.
         """
         self._youtube_factory = youtube_factory
         self._juntar = juntar
         self._ffmpeg_disponivel = ffmpeg_disponivel
         self._converter_audio = converter_audio
+        self._baixar_partes = baixar_partes
+        self._callback = None  # o mesmo callback de progresso que a pytubefix chamaria
         self._cancelar = threading.Event()
 
     def cancelar(self):
@@ -280,6 +285,7 @@ class Downloader:
                 parcial = calcular_percentual(total - bytes_restantes, total)
                 ao_progredir(faixa["inicio"] + parcial * faixa["tamanho"] / 100)
 
+        self._callback = _callback
         yt = self._youtube_factory(url, _callback)
 
         if tipo == TIPO_AUDIO:
@@ -335,11 +341,33 @@ class Downloader:
             self._converter_audio(origem, convertido, "mp3")
             return mover_sem_sobrescrever(convertido, pasta_destino, nome_final)
 
-    @staticmethod
-    def _baixar_stream(stream, pasta, filename=None):
-        """Baixa o stream na pasta indicada (sempre temporária: arquivo parcial nunca chega ao usuário)."""
+    def _baixar_stream(self, stream, pasta, filename=None):
+        """Baixa o stream na pasta indicada (sempre temporária: arquivo parcial nunca chega ao usuário).
+
+        Tenta primeiro em várias conexões (bem mais rápido: o YouTube limita cada conexão); se isso
+        falhar por qualquer motivo que não seja o cancelamento, baixa do jeito tradicional da pytubefix.
+        """
         if stream is None:
             raise RuntimeError("Nenhum formato disponível para download deste vídeo.")
+        url, total = getattr(stream, "url", None), getattr(stream, "filesize", None)
+        if self._baixar_partes and isinstance(url, str) and isinstance(total, int) and total > 0:
+            destino = stream.get_file_path(filename=filename, output_path=pasta)
+            recebidos = [0]
+
+            def ao_receber(quantidade):
+                recebidos[0] += quantidade
+                if self._callback:
+                    self._callback(stream, None, total - recebidos[0])  # levanta DownloadCancelado se pedido
+
+            def verificar():
+                if self.cancelado:
+                    raise DownloadCancelado()
+
+            try:
+                self._baixar_partes(url, total, destino, ao_receber, verificar)
+                return destino
+            except FalhaDownloadParalelo:
+                traceback.print_exc()  # segue pelo caminho tradicional, mais lento mas comprovado
         return stream.download(output_path=pasta, filename=filename, skip_existing=False)
 
     def baixar_varios(self, urls, tipo, pasta_destino, ao_progredir=None, ao_iniciar_item=None):
