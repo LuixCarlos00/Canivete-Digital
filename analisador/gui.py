@@ -272,10 +272,16 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
             self._widgets_menu.append(self.label_icone_marca)
 
     def _ajustar_rolagem_menu(self):
-        """Recalcula a área rolável (abrir/fechar grupos muda a altura do menu)."""
-        caixa = self.menu_canvas.bbox("all")
-        self.menu_canvas.configure(scrollregion=caixa)
-        if caixa and caixa[3] <= self.menu_canvas.winfo_height():
+        """Recalcula a área rolável (abrir/fechar grupos muda a altura do menu).
+
+        Usa a altura que o menu PEDE (reqheight): ao fechar grupos, o tamanho atual do frame só encolhe
+        depois, e a área rolável ficaria com a altura antiga (barra aparecendo sem necessidade).
+        """
+        # O Tk recalcula as alturas em etapas (grupo, depois o menu): termina todas antes de medir.
+        self.menu_itens.update_idletasks()
+        altura = self.menu_itens.winfo_reqheight()
+        self.menu_canvas.configure(scrollregion=(0, 0, self.menu_canvas.winfo_width(), altura))
+        if altura <= self.menu_canvas.winfo_height():
             self.menu_canvas.yview_moveto(0)  # voltou a caber: nada pode ficar rolado para fora
 
     def _ao_rolar_menu(self, primeiro, ultimo):
@@ -328,6 +334,7 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
             grupo.itens.pack_forget()
         self._pintar_grupo(grupo)
         self._atualizar_contadores_grupos()
+        self.root.after_idle(self._ajustar_rolagem_menu)  # depois que o Tk recalcular as alturas
 
     def _pintar_grupo(self, grupo, hover=False):
         c = PALETAS[self._tema]
