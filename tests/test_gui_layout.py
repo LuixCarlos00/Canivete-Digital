@@ -227,3 +227,15 @@ def test_menu_ganha_rolagem_quando_os_grupos_abertos_nao_cabem(app):
         app._alternar_grupo(grupo, aberto=False)
     app.root.update()
     assert not app.menu_rolagem.winfo_ismapped() and app.menu_canvas.yview()[0] == 0.0
+
+
+def test_roda_do_mouse_fora_do_menu_nao_quebra(app, monkeypatch):
+    """Girar a roda em cima do diálogo de arquivos (janela interna do Tk) não pode dar erro."""
+    import types
+
+    monkeypatch.setattr(app.root, "winfo_pointerxy", lambda: (5, 5))
+    original = app.root.tk.call
+    monkeypatch.setattr(app.root, "tk", types.SimpleNamespace(
+        call=lambda *a: ".__tk_filedialog.contents" if a[:2] == ("winfo", "containing") else original(*a)))
+    app._rolar_menu(types.SimpleNamespace(num=4, delta=0))  # antes: KeyError '__tk_filedialog'
+    assert app.menu_canvas.yview()[0] == 0.0  # e o menu não rolou

@@ -297,10 +297,15 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin, Pa
     def _rolar_menu(self, evento):
         # Só rola o menu quando o mouse está sobre ele (bind_all pega a roda em qualquer lugar).
         x, y = self.root.winfo_pointerxy()
-        alvo = self.root.winfo_containing(x, y)
-        if alvo is None or not str(alvo).startswith(str(self.menu)):
+        # Pergunta ao Tk só o NOME do widget sob o mouse: winfo_containing quebra (KeyError) quando o
+        # mouse está numa janela interna do Tk, como o diálogo de escolher arquivos.
+        try:
+            alvo = str(self.root.tk.call("winfo", "containing", x, y))
+        except tk.TclError:
             return
-        if self.menu_canvas.bbox("all") and self.menu_canvas.bbox("all")[3] <= self.menu_canvas.winfo_height():
+        if not alvo.startswith(str(self.menu)):
+            return
+        if self.menu_itens.winfo_reqheight() <= self.menu_canvas.winfo_height():
             return  # tudo cabe: nada para rolar
         passo = -1 if getattr(evento, "num", 0) == 4 or getattr(evento, "delta", 0) > 0 else 1
         self.menu_canvas.yview_scroll(passo, "units")
