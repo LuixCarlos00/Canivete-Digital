@@ -147,17 +147,18 @@ Seus downloads e transcrições **não** são apagados.
 
 ## Funcionalidades
 
-O programa tem cinco abas: **Vídeo e áudio**, **Transcrever**, **Documentos PDF**, **Imagens** e **Utilitários**.
+Cada ferramenta tem a sua tela, aberta pelo **menu lateral**, organizado em grupos: **Vídeo e áudio**, **Transcrição**, **PDF**, **Imagens** e **Utilitários**. Os grupos começam fechados: clique no nome do grupo para abrir ou fechar as ferramentas dele (com o grupo fechado, ele avisa se alguma ferramenta dele está trabalhando, ex.: "1 ativa"). O programa abre numa tela de boas-vindas que lista o que há em cada grupo. Toda tela segue o mesmo molde: o que a ferramenta faz numa linha, um **(i)** com a explicação completa (passe o mouse ou clique), **Salvo em** (clique para abrir a pasta) e o botão principal no canto inferior direito.
+
+**Arrastar e soltar:** em todas as telas com lista dá para arrastar os arquivos (ou uma pasta inteira) direto do Explorador de Arquivos para a lista. Na tela do YouTube e na de transcrição, também dá para arrastar links do navegador; em "Contar e limpar texto", um arquivo .txt ou um trecho de texto. Arquivos que não servem para a ferramenta são recusados com aviso.
 
 ### Vídeo e áudio
-No topo da aba você escolhe de onde vem o arquivo: **Baixar do YouTube (link)** ou **Editar arquivo do computador**. Cada opção tem a sua própria lista.
 
 #### Baixar do YouTube
 - Cole **um ou vários links de uma vez** (um por linha, ou separados por espaço/vírgula) e clique em **Adicionar**, ou use o botão **Colar**, que cola e adiciona direto.
 - Os links vão para uma **lista**. Dá para remover os selecionados (tecla `Delete`) ou limpar tudo.
 - Escolha **Vídeo** (MP4 em até 1080p, H.264, que abre em qualquer player), **Áudio M4A** ou **Áudio MP3** e clique em **Baixar tudo**.
 
-#### Editar arquivo do computador
+#### Extrair áudio, Comprimir vídeo e Cortar trecho (arquivos do computador)
 Usa o ffmpeg que o instalador já coloca junto do programa. Barra de progresso real e **Cancelar** interrompe na hora.
 - **Extrair áudio de vídeo**: `mp4`, `mkv`, `avi`, `mov` → **MP3** ou **M4A**.
 - **Comprimir vídeo**: recodifica em MP4 (H.264) nos perfis **Leve**, **Médio** ou **Alta compressão** (CRF 23/28/32), bom para mandar por mensagem.
@@ -220,16 +221,22 @@ O botão **Abrir pasta dos arquivos** abre essa pasta.
 
 ### Em todas as operações
 - Botão **Atualizar** verifica se o programa está na última versão do GitHub e, se houver versão nova, atualiza a instalação.
+- **As ferramentas são independentes:** dá para baixar um vídeo enquanto transcreve um áudio, comprime um PDF ou gera uma senha. Cada tela mostra o próprio andamento (barra + **Cancelar**) no rodapé dela, o menu lateral mostra o percentual ao lado de cada ferramenta em uso, e só a tela que está trabalhando fica travada.
 - Botão **Cancelar** interrompe de verdade e apaga o arquivo incompleto.
 - Em listas, um item com problema não interrompe os outros. No final aparece um resumo, e **os itens que falharam continuam na lista** para tentar de novo.
 - Mensagens de erro em português (vídeo privado, removido, com restrição de idade etc.).
-- A janela já abre no modo escuro e pode ser alternada para o modo claro. Não trava durante o trabalho.
+- A janela abre no modo escuro e pode ser alternada para o modo claro (botão no rodapé). Não trava durante o trabalho.
 
 > Com o motor **Google**, transcrever áudio (arquivos e vídeos sem legenda) usa o serviço gratuito de reconhecimento de fala do Google: precisa de internet, é mais lento e trechos com muito ruído podem se perder (o programa avisa quantos). O **Whisper** roda offline e pontua o texto. Legendas automáticas do YouTube costumam vir sem pontuação.
 
 ---
 
 ## Para desenvolvedores
+
+Padrões do projeto (valem para todo código novo e são conferidos por `tests/test_padrao.py`):
+- [`CLAUDE.md`](CLAUDE.md): regras de tela, de código e de commit.
+- [`DESIGN.md`](DESIGN.md): sistema visual (cores, tipografia, molde de tela, componentes).
+- [`PRODUCT.md`](PRODUCT.md): para quem é o produto e seus princípios.
 
 ### Estrutura
 
@@ -239,6 +246,7 @@ analisador/
   config.py              # pastas de saída (dentro de Downloads), idioma, ffmpeg embutido
   utils.py               # validação de URL, parsing de listas, nomes de arquivo
   downloader.py          # download com progresso e cancelamento (pytubefix); vídeo = imagem + áudio juntados no ffmpeg; MP3 é convertido com ffmpeg
+  download_paralelo.py   # baixa o arquivo em 8 conexões ao mesmo tempo (o YouTube limita cada conexão); volta ao modo tradicional se falhar
   atualizador.py         # verifica o commit da main no GitHub e atualiza a instalação
   transcriber.py         # transcrição de áudio: Google em trechos (SpeechRecognition + pydub) ou Whisper offline (faster-whisper, opcional)
   transcricao_youtube.py # transcrição a partir do link: legenda do YouTube ou áudio temporário
@@ -250,8 +258,12 @@ analisador/
   ferramentas_midia.py   # extrair áudio, comprimir vídeo e cortar trecho (ffmpeg, com progresso e cancelamento)
   resumo.py              # resumo local (extrativo) ou com o Claude (pacote anthropic, opcional)
   utilitarios.py         # QR Code, contagem de texto, remover quebras de linha, gerador de senha
-  gui.py                 # interface Tkinter (threads se comunicam com a UI por fila)
-  gui_ferramentas.py     # painel "Editar arquivo do computador" e abas Imagens e Utilitários (mixin da janela principal)
+  gui.py                 # janela: menu lateral, molde das telas, rodapé, tema (threads falam com a UI por fila)
+  gui_componentes.py     # paleta, ícone (i) com explicação, lista de arquivos
+  arrastar.py            # arrastar e soltar arquivos/links nas telas (tkinterdnd2)
+  gui_paginas_midia.py   # telas de vídeo e áudio
+  gui_paginas_texto.py   # transcrição (com resumo) e utilitários
+  gui_paginas_documentos.py # telas de PDF e de imagens
   gui_previa.py          # prévia do corte: linha do tempo arrastável, quadros de início/fim e "Assistir trecho"
 tests/                   # testes unitários (pytest), sem acesso à rede
 instalar.ps1 / .bat      # instalador Windows (gera .exe com PyInstaller)
