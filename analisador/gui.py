@@ -252,19 +252,39 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
         self.label_marca.pack(side=tk.LEFT)
 
         # Menu com rolagem: em telas baixas as 19 ferramentas não cabem de uma vez.
-        self.menu_canvas = tk.Canvas(self.menu, highlightthickness=0, borderwidth=0, width=LARGURA_MENU)
+        # width=1: o Canvas ocupa o que sobrar ao lado da barra de rolagem (o menu tem largura fixa).
+        self.menu_canvas = tk.Canvas(self.menu, highlightthickness=0, borderwidth=0, width=1)
         self.menu_canvas.grid(row=1, column=0, sticky="nsew")
-        self.menu_itens = tk.Frame(self.menu_canvas)
+        # Barra de rolagem que só aparece quando os grupos abertos não cabem na altura da janela.
+        self.menu_rolagem = ttk.Scrollbar(self.menu, orient=tk.VERTICAL, command=self.menu_canvas.yview,
+                                          style="Menu.Vertical.TScrollbar")
+        self.menu_canvas.configure(yscrollcommand=self._ao_rolar_menu)
+        self.menu_itens = tk.Frame(self.menu_canvas, pady=8)  # respiro para o último item não colar na borda
         janela = self.menu_canvas.create_window(0, 0, window=self.menu_itens, anchor="nw")
-        self.menu_itens.bind("<Configure>", lambda _e: self.menu_canvas.configure(
-            scrollregion=self.menu_canvas.bbox("all")))
-        self.menu_canvas.bind("<Configure>", lambda e: self.menu_canvas.itemconfigure(janela, width=e.width))
+        self.menu_itens.bind("<Configure>", lambda _e: self._ajustar_rolagem_menu())
+        self.menu_canvas.bind("<Configure>", lambda e: (self.menu_canvas.itemconfigure(janela, width=e.width),
+                                                         self._ajustar_rolagem_menu()))
         for evento in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.menu_canvas.bind_all(evento, self._rolar_menu, add="+")
 
         self._widgets_menu = [self.menu, self.marca, self.label_marca, self.menu_itens]
         if hasattr(self, "label_icone_marca"):
             self._widgets_menu.append(self.label_icone_marca)
+
+    def _ajustar_rolagem_menu(self):
+        """Recalcula a área rolável (abrir/fechar grupos muda a altura do menu)."""
+        caixa = self.menu_canvas.bbox("all")
+        self.menu_canvas.configure(scrollregion=caixa)
+        if caixa and caixa[3] <= self.menu_canvas.winfo_height():
+            self.menu_canvas.yview_moveto(0)  # voltou a caber: nada pode ficar rolado para fora
+
+    def _ao_rolar_menu(self, primeiro, ultimo):
+        """Atualiza a barra e só a mostra quando há conteúdo escondido."""
+        self.menu_rolagem.set(primeiro, ultimo)
+        if float(primeiro) <= 0.0 and float(ultimo) >= 1.0:
+            self.menu_rolagem.grid_remove()
+        else:
+            self.menu_rolagem.grid(row=1, column=1, sticky="ns", padx=(0, 2))
 
     def _rolar_menu(self, evento):
         # Só rola o menu quando o mouse está sobre ele (bind_all pega a roda em qualquer lugar).
@@ -612,6 +632,10 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
                     bordercolor=c["lateral"], lightcolor=c["destaque"], darkcolor=c["destaque"], thickness=6)
         e.configure("Vertical.TScrollbar", background=c["lateral"], troughcolor=c["painel"], arrowcolor=c["suave"],
                     bordercolor=c["painel"])
+        e.configure("Menu.Vertical.TScrollbar", background=c["lateral_hover"], troughcolor=c["lateral"],
+                    arrowcolor=c["suave"], bordercolor=c["lateral"], lightcolor=c["lateral_hover"],
+                    darkcolor=c["lateral_hover"])
+        e.map("Menu.Vertical.TScrollbar", background=[("active", c["borda"])])
 
         # Widgets tk "clássicos" não seguem o ttk.Style: cores aplicadas direto.
         for widget in self._widgets_menu + [self.menu_canvas]:

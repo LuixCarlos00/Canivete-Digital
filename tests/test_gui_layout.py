@@ -201,3 +201,26 @@ def test_arrastar_texto_e_arquivo_txt(app, tmp_path):
     app.text_utilitario.delete("1.0", "end")
     app._soltar_no_texto(["uma", "frase"], "uma frase")
     assert app._texto_utilitario() == "uma frase"
+
+
+def test_menu_ganha_rolagem_quando_os_grupos_abertos_nao_cabem(app):
+    app.root.geometry("1080x760")
+    app.root.deiconify()
+    app.root.update()
+    assert not app.menu_rolagem.winfo_ismapped()  # tudo fechado: cabe, sem barra
+
+    for grupo in app._grupos:
+        app._alternar_grupo(grupo, aberto=True)
+    app.root.update()
+    assert app.menu_rolagem.winfo_ismapped()
+
+    ultimo = app._itens_menu["senha"]
+    app.menu_canvas.yview_moveto(1.0)
+    app.root.update()
+    fundo_menu = app.menu_canvas.winfo_rooty() + app.menu_canvas.winfo_height()
+    assert ultimo.winfo_rooty() + ultimo.winfo_height() <= fundo_menu  # o último item aparece inteiro
+
+    for grupo in app._grupos:
+        app._alternar_grupo(grupo, aberto=False)
+    app.root.update()
+    assert not app.menu_rolagem.winfo_ismapped() and app.menu_canvas.yview()[0] == 0.0
