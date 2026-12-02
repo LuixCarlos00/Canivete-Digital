@@ -37,8 +37,8 @@ class PaginasDocumentosMixin:
     """Monta e controla as telas de PDF e de imagens."""
 
     def _paginas_pdf(self):
-        # Editar PDFs. As conversões (PDF↔Word/imagem/texto, Office, OCR) ficam no grupo
-        # "Converter documentos" (_paginas_converter_documentos, em gui_paginas_pdf_avancado.py).
+        # Edições de PDF. As conversões (PDF↔Word/imagem/texto, Office, OCR) vêm logo depois, no mesmo
+        # grupo do menu (_paginas_converter_documentos, em gui_paginas_pdf_avancado.py).
         return [
             ("juntar", "Juntar PDFs", self._montar_juntar),
             ("dividir", "Dividir PDF", self._montar_dividir),

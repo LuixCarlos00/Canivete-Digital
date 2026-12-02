@@ -147,7 +147,7 @@ Seus downloads e transcrições **não** são apagados.
 
 ## Funcionalidades
 
-Cada ferramenta tem a sua tela, aberta pelo **menu lateral**, organizado em grupos: **Vídeo e áudio**, **Transcrição**, **PDF**, **Converter documentos**, **Imagens** e **Utilitários**. Os grupos começam fechados: clique no nome do grupo para abrir ou fechar as ferramentas dele (com o grupo fechado, ele avisa se alguma ferramenta dele está trabalhando, ex.: "1 ativa"). O programa abre numa tela de boas-vindas que lista o que há em cada grupo. Toda tela segue o mesmo molde: o que a ferramenta faz numa linha, um **(i)** com a explicação completa (passe o mouse ou clique), **Salvo em** (clique para abrir a pasta) e o botão principal no canto inferior direito.
+Cada ferramenta tem a sua tela, aberta pelo **menu lateral**, organizado em grupos: **Vídeo e áudio**, **Transcrição**, **PDF**, **Imagens** e **Utilitários**. Os grupos começam fechados: clique no nome do grupo para abrir ou fechar as ferramentas dele (com o grupo fechado, ele avisa se alguma ferramenta dele está trabalhando, ex.: "1 ativa"). O programa abre numa tela de boas-vindas que lista o que há em cada grupo. Toda tela segue o mesmo molde: o que a ferramenta faz numa linha, um **(i)** com a explicação completa (passe o mouse ou clique), **Salvo em** (clique para abrir a pasta) e o botão principal no canto inferior direito.
 
 **Arrastar e soltar:** em todas as telas com lista dá para arrastar os arquivos (ou uma pasta inteira) direto do Explorador de Arquivos para a lista. Na tela do YouTube e na de transcrição, também dá para arrastar links do navegador; em "Contar e limpar texto", um arquivo .txt ou um trecho de texto. Arquivos que não servem para a ferramenta são recusados com aviso.
 
@@ -187,7 +187,7 @@ Escolha (ou arraste) os arquivos e clique no botão da ferramenta. Nada sai do s
 | **Propriedades do PDF** | Mostra título, autor, datas, páginas, papel e programa que criou; edita ou apaga título, autor, assunto e palavras-chave |
 | **Comparar PDFs** | Compara o texto de duas versões: cópias marcadas (vermelho = saiu, verde = entrou) e um relatório `.txt` com cada trecho e a página |
 
-### Converter documentos
+#### Conversões (também no grupo PDF)
 
 | Ferramenta | O que faz |
 |---|---|

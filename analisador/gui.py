@@ -229,8 +229,8 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin, Pa
         return [
             ("Vídeo e áudio", self._paginas_video_audio()),
             ("Transcrição", self._paginas_transcricao()),
-            ("PDF", self._paginas_pdf()),
-            ("Converter documentos", self._paginas_converter_documentos()),
+            # Um grupo só para PDF: primeiro as edições, depois as conversões (Office, Word, OCR...).
+            ("PDF", self._paginas_pdf() + self._paginas_converter_documentos()),
             ("Imagens", self._paginas_imagens()),
             ("Utilitários", self._paginas_utilitarios()),
         ]

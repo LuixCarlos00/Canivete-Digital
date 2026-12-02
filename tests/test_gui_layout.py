@@ -65,8 +65,7 @@ def test_grupos_comecam_fechados_e_abrem_no_clique(app):
     app.root.deiconify()
     app.root.update()
     assert app._pagina_atual == "inicio"
-    assert [g.texto for g in app._grupos] == ["Vídeo e áudio", "Transcrição", "PDF", "Converter documentos", "Imagens",
-                                                "Utilitários"]
+    assert [g.texto for g in app._grupos] == ["Vídeo e áudio", "Transcrição", "PDF", "Imagens", "Utilitários"]
     assert not any(g.aberto for g in app._grupos)
     assert not any(item.winfo_ismapped() for item in app._itens_menu.values())
 
@@ -83,8 +82,8 @@ def test_grupos_comecam_fechados_e_abrem_no_clique(app):
 
 
 def test_link_da_boas_vindas_abre_o_grupo_e_a_primeira_ferramenta(app):
-    app._abrir_grupo_e_primeira(app._grupos[4])
-    assert app._grupos[4].aberto and app._pagina_atual == "converter_imagem"
+    app._abrir_grupo_e_primeira(app._grupos[3])
+    assert app._grupos[3].aberto and app._pagina_atual == "converter_imagem"
 
 
 def test_grupo_fechado_avisa_tarefa_em_andamento(app):
