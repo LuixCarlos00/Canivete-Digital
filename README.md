@@ -147,20 +147,31 @@ Seus downloads e transcrições **não** são apagados.
 
 ## Funcionalidades
 
-O programa tem três abas.
+O programa tem cinco abas: **Vídeo e áudio**, **Transcrever**, **Documentos PDF**, **Imagens** e **Utilitários**.
 
-### Baixar vídeos e áudios
+### Vídeo e áudio
+No topo da aba você escolhe de onde vem o arquivo: **Baixar do YouTube (link)** ou **Editar arquivo do computador**. Cada opção tem a sua própria lista.
+
+#### Baixar do YouTube
 - Cole **um ou vários links de uma vez** (um por linha, ou separados por espaço/vírgula) e clique em **Adicionar**, ou use o botão **Colar**, que cola e adiciona direto.
 - Os links vão para uma **lista**. Dá para remover os selecionados (tecla `Delete`) ou limpar tudo.
 - Escolha **Vídeo** (MP4 em até 1080p, H.264, que abre em qualquer player), **Áudio M4A** ou **Áudio MP3** e clique em **Baixar tudo**.
 
-### Transcrever para texto
+#### Editar arquivo do computador
+Usa o ffmpeg que o instalador já coloca junto do programa. Barra de progresso real e **Cancelar** interrompe na hora.
+- **Extrair áudio de vídeo**: `mp4`, `mkv`, `avi`, `mov` → **MP3** ou **M4A**.
+- **Comprimir vídeo**: recodifica em MP4 (H.264) nos perfis **Leve**, **Médio** ou **Alta compressão** (CRF 23/28/32), bom para mandar por mensagem.
+- **Cortar trecho**: de vídeo ou áudio, informando início e fim (`HH:MM:SS`, também aceita `MM:SS`) ou arrastando as bolinhas na linha do tempo. A prévia mostra o quadro do vídeo no início e no fim, e **▶ Assistir trecho** toca exatamente a parte que vai ser cortada (usa o `ffplay`, que vem com o ffmpeg; em instalações antigas do Windows, rode o instalador de novo para trazê-lo). O corte é exato (recodifica o trecho).
+
+### Transcrever
 - Adicione **links do YouTube** e/ou **vários arquivos de áudio do computador de uma vez** (`mp3`, `mp4`, `m4a`, `wav`, `ogg`, `webm`; segure `Ctrl` para selecionar vários).
 - O áudio é dividido em trechos **cortados nas pausas da fala**, para nenhuma palavra ser partida ao meio, e é lido já em qualidade de voz (mono, 16 kHz), o que permite transcrever aulas de horas sem pesar na memória.
 - Para links, **não é preciso baixar o áudio antes**. Se o vídeo tiver **legenda em português**, o texto sai na hora. Se não tiver, o programa baixa o áudio em segundo plano, transcreve e apaga o áudio.
 - Cada transcrição vira um `.txt` com o título do vídeo (ou o nome do arquivo) e também aparece na tela, com o botão **Copiar texto**.
+- **Reconhecimento de voz**: escolha entre **Google** (online) e **Whisper tiny/base** (offline, roda no computador e já devolve o texto pontuado). O Whisper é opcional: instale com `pip install faster-whisper`; na primeira vez o modelo é baixado (~75 MB o tiny, ~145 MB o base) e depois funciona sem internet.
+- **Resumir texto**: resume o que está no Resultado e salva um `Resumo_<data>.txt`. Dois modos: **Local** (sem internet; escolhe as frases mais importantes do próprio texto) ou **Claude** (IA da Anthropic, com a **sua** chave de API; precisa de `pip install anthropic`). A chave não é salva: o campo já vem preenchido se a variável de ambiente `ANTHROPIC_API_KEY` existir.
 
-### Converter documentos
+### Documentos PDF
 Escolha a ferramenta, clique em **Escolher arquivos...** e depois em **Converter**. Nada sai do seu computador.
 
 | Ferramenta | O que faz |
@@ -171,8 +182,21 @@ Escolha a ferramenta, clique em **Escolher arquivos...** e depois em **Converter
 | **PDF → Word** | Gera um `.docx` editável. PDF escaneado (foto de papel) sai só com imagens, sem texto editável |
 | **PDF → JPG** | Uma pasta com uma imagem por página |
 | **Imagens → PDF** | Um PDF com as fotos (`jpg`, `png`) na ordem da lista, já giradas como aparecem no celular |
+| **Proteger com senha** | Cópia do PDF que só abre com a senha (criptografia AES-256) |
+| **Remover senha** | Cópia sem senha (você precisa saber a senha atual) |
+| **Girar páginas** | Gira 90°, 180° ou 270° todas as páginas ou só as digitadas (ex.: `2, 4-6`) |
+| **Marca d'água** | Escreve um texto em diagonal, cinza e semitransparente, no centro de cada página |
 
 O arquivo original nunca é alterado. Para **Word → PDF**, use o próprio Word: **Arquivo → Salvar como → PDF**.
+
+### Imagens
+- **Converter formato**: JPG, PNG, WEBP, BMP e ICO entre si, em lote. Transparência vira fundo branco no JPG; o ICO sai com todos os tamanhos (16 a 256 px).
+- **Comprimir e redimensionar**: qualidade de 1 a 100 (vale para JPG e WEBP; PNG é sem perda e só é otimizado) e/ou largura máxima (ex.: 1080 px), mantendo a proporção. Se a cópia não ficar pelo menos 5% menor e não houver redimensionamento, avisa e não gera cópia.
+
+### Utilitários
+- **QR Code**: gera um PNG a partir de um link ou texto, com prévia na tela.
+- **Texto**: contador de caracteres/palavras/linhas/parágrafos (ao vivo) e **Remover quebras de linha** (ótimo para texto copiado de PDF; mantém ou não os parágrafos).
+- **Gerador de senha**: 4 a 128 caracteres, escolhendo letras minúsculas/maiúsculas, números e símbolos (usa o gerador criptográfico do sistema).
 
 ### Onde os arquivos ficam
 
@@ -183,8 +207,11 @@ Downloads/
 └── Canivete Digital/
     ├── Videos/
     ├── Audios/
-    ├── Transcricoes/
-    └── Convertidos/
+    ├── Transcricoes/   (também os resumos)
+    ├── Convertidos/    (PDFs)
+    ├── Imagens/
+    ├── Midia/
+    └── QR Codes/
 ```
 
 O botão **Abrir pasta dos arquivos** abre essa pasta.
@@ -198,7 +225,7 @@ O botão **Abrir pasta dos arquivos** abre essa pasta.
 - Mensagens de erro em português (vídeo privado, removido, com restrição de idade etc.).
 - A janela já abre no modo escuro e pode ser alternada para o modo claro. Não trava durante o trabalho.
 
-> Transcrever áudio (arquivos e vídeos sem legenda) usa o serviço gratuito de reconhecimento de fala do Google: precisa de internet, é mais lento e trechos com muito ruído podem se perder (o programa avisa quantos). Legendas automáticas do YouTube costumam vir sem pontuação.
+> Com o motor **Google**, transcrever áudio (arquivos e vídeos sem legenda) usa o serviço gratuito de reconhecimento de fala do Google: precisa de internet, é mais lento e trechos com muito ruído podem se perder (o programa avisa quantos). O **Whisper** roda offline e pontua o texto. Legendas automáticas do YouTube costumam vir sem pontuação.
 
 ---
 
@@ -213,12 +240,19 @@ analisador/
   utils.py               # validação de URL, parsing de listas, nomes de arquivo
   downloader.py          # download com progresso e cancelamento (pytubefix); vídeo = imagem + áudio juntados no ffmpeg; MP3 é convertido com ffmpeg
   atualizador.py         # verifica o commit da main no GitHub e atualiza a instalação
-  transcriber.py         # transcrição de arquivo de áudio em trechos (SpeechRecognition + pydub)
+  transcriber.py         # transcrição de áudio: Google em trechos (SpeechRecognition + pydub) ou Whisper offline (faster-whisper, opcional)
   transcricao_youtube.py # transcrição a partir do link: legenda do YouTube ou áudio temporário
   lote_transcricao.py    # fila de transcrição (links e arquivos misturados), salva cada .txt
   ferramentas_pdf.py     # juntar, dividir, comprimir, PDF→Word/JPG, imagens→PDF (PyMuPDF, pdf2docx, Pillow)
   conversor.py           # fila de conversão: pasta temporária, cancelamento, nomes sem sobrescrever
+  lote.py                # fila genérica (imagens e mídia): pasta temporária, falha isolada, cancelamento
+  ferramentas_imagem.py  # converter formato, comprimir e redimensionar imagens (Pillow)
+  ferramentas_midia.py   # extrair áudio, comprimir vídeo e cortar trecho (ffmpeg, com progresso e cancelamento)
+  resumo.py              # resumo local (extrativo) ou com o Claude (pacote anthropic, opcional)
+  utilitarios.py         # QR Code, contagem de texto, remover quebras de linha, gerador de senha
   gui.py                 # interface Tkinter (threads se comunicam com a UI por fila)
+  gui_ferramentas.py     # painel "Editar arquivo do computador" e abas Imagens e Utilitários (mixin da janela principal)
+  gui_previa.py          # prévia do corte: linha do tempo arrastável, quadros de início/fim e "Assistir trecho"
 tests/                   # testes unitários (pytest), sem acesso à rede
 instalar.ps1 / .bat      # instalador Windows (gera .exe com PyInstaller)
 instalar.sh              # instalador Linux/macOS
@@ -233,6 +267,7 @@ Requer Python 3.10+ com tkinter e o [ffmpeg](https://ffmpeg.org/download.html) n
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
+pip install -r requirements-opcional.txt   # opcional: Whisper offline e resumo com Claude
 python main.py
 ```
 

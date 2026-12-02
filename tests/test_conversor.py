@@ -9,8 +9,12 @@ from analisador.conversor import (
     FERRAMENTAS,
     IMAGENS_PDF,
     JUNTAR,
+    MARCA_DAGUA,
     PDF_JPG,
     PDF_WORD,
+    PROTEGER,
+    REMOVER_SENHA,
+    ROTACIONAR,
     ConversorEmLote,
     arquivo_compativel,
     extensoes_da_ferramenta,
@@ -30,7 +34,8 @@ def conversor(pasta_saida):
 
 def test_ferramentas_na_ordem_do_spec():
     assert list(FERRAMENTAS.values()) == [
-        "Juntar PDFs", "Dividir PDF", "Comprimir PDF", "PDF → Word", "PDF → JPG", "Imagens → PDF"]
+        "Juntar PDFs", "Dividir PDF", "Comprimir PDF", "PDF → Word", "PDF → JPG", "Imagens → PDF",
+        "Proteger com senha", "Remover senha", "Girar páginas", "Marca d'água"]
 
 
 def test_juntar_gera_nome_com_data(conversor, criar_pdf):
@@ -185,3 +190,44 @@ def test_cancelar_leva_junto_o_que_ja_foi_salvo(conversor, criar_pdf):
     with pytest.raises(ConversaoCancelada) as cancelamento:
         conversor.converter(PDF_JPG, arquivos, ao_iniciar_item=ao_iniciar_item)
     assert [s.origens for s in cancelamento.value.concluidos] == [(arquivos[0],)]
+
+
+def test_proteger_e_remover_senha_em_lote(conversor, criar_pdf):
+    import pymupdf
+
+    sucessos, falhas = conversor.converter(PROTEGER, [criar_pdf("a.pdf"), criar_pdf("b.pdf")], senha="123")
+    assert falhas == []
+    protegidos = [s.saidas[0] for s in sucessos]
+    assert [os.path.basename(p) for p in protegidos] == ["a (protegido).pdf", "b (protegido).pdf"]
+    sucessos, falhas = conversor.converter(REMOVER_SENHA, protegidos + [criar_pdf("c.pdf")], senha="123")
+    assert [os.path.basename(s.saidas[0]) for s in sucessos] == [
+        "a (protegido) (sem senha).pdf", "b (protegido) (sem senha).pdf"]
+    assert falhas[0][1] == "Este PDF não tem senha."
+    with pymupdf.open(sucessos[0].saidas[0]) as doc:
+        assert not doc.needs_pass
+
+
+def test_proteger_sem_senha_falha_antes_de_comecar(conversor, criar_pdf, pasta_saida):
+    assert conversor.converter(PROTEGER, [criar_pdf()], senha=" ") == ([], [("", "Digite uma senha.")])
+    assert not pasta_saida.exists()
+
+
+def test_girar_paginas_com_intervalo(conversor, criar_pdf):
+    import pymupdf
+
+    sucessos, falhas = conversor.converter(ROTACIONAR, [criar_pdf(paginas=3)], "2-3", angulo=180)
+    assert falhas == []
+    with pymupdf.open(sucessos[0].saidas[0]) as doc:
+        assert [p.rotation for p in doc] == [0, 180, 180]
+    assert conversor.converter(ROTACIONAR, [criar_pdf()], "3-1")[1][0][0] == ""
+
+
+def test_marca_dagua_em_lote(conversor, criar_pdf):
+    sucessos, falhas = conversor.converter(MARCA_DAGUA, [criar_pdf()], texto_marca="RASCUNHO")
+    assert falhas == [] and os.path.basename(sucessos[0].saidas[0]) == "doc (marca d'agua).pdf"
+
+
+def test_remover_senha_nao_apara_espacos(conversor, criar_pdf):
+    trancado = criar_pdf("t.pdf", senha=" com espaco ")
+    sucessos, falhas = conversor.converter(REMOVER_SENHA, [trancado], senha=" com espaco ")
+    assert falhas == [] and len(sucessos) == 1

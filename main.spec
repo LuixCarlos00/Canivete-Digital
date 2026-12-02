@@ -33,7 +33,8 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[],
+    # qrcode escolhe o gerador de imagem (Pillow) em tempo de execução: o PyInstaller não enxerga sozinho.
+    hiddenimports=["qrcode.image.pil"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -414,3 +414,170 @@ def pdf_para_word(caminho, destino, ao_progredir=None, verificar_cancelamento=No
         raise ErroDocumento("Não foi possível converter este PDF para Word.") from erro
     progredir(100)
     return tem_texto
+
+
+# --------------------------------------------------------------- segurança e organização
+
+
+def validar_senha(senha):
+    """Garante que a senha não está vazia (espaços nas pontas contam como digitados por engano).
+
+    Args:
+        senha (str): senha digitada.
+
+    Returns:
+        str: a senha, sem espaços nas pontas.
+
+    Raises:
+        ErroDocumento: senha vazia.
+    """
+    limpa = (senha or "").strip()
+    if not limpa:
+        raise ErroDocumento("Digite uma senha.")
+    return limpa
+
+
+def proteger_pdf(caminho, destino, senha, ao_progredir=None, verificar_cancelamento=None):
+    """Grava uma cópia do PDF protegida por senha (criptografia AES-256).
+
+    A mesma senha serve para abrir e para alterar as permissões do arquivo.
+
+    Args:
+        caminho (str): PDF de entrada (nunca é alterado).
+        destino (str): PDF protegido a ser criado.
+        senha (str): senha de abertura.
+        ao_progredir (Callable[[float], None] | None): recebe o percentual (0-100).
+        verificar_cancelamento (Callable[[], None] | None): levanta ``ConversaoCancelada``.
+
+    Raises:
+        ErroDocumento: senha vazia, PDF ilegível ou já protegido.
+        ConversaoCancelada: o usuário cancelou.
+    """
+    senha = validar_senha(senha)
+    (verificar_cancelamento or _nada)()
+    with abrir_pdf(caminho) as doc:
+        (ao_progredir or _nada)(50)
+        doc.save(destino, garbage=3, deflate=True, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                 user_pw=senha, owner_pw=senha)
+    (ao_progredir or _nada)(100)
+
+
+def remover_senha_pdf(caminho, destino, senha, ao_progredir=None, verificar_cancelamento=None):
+    """Grava uma cópia do PDF sem senha (é preciso saber a senha atual).
+
+    Args:
+        caminho (str): PDF protegido (nunca é alterado).
+        destino (str): PDF sem senha a ser criado.
+        senha (str): senha atual do arquivo.
+        ao_progredir (Callable[[float], None] | None): recebe o percentual (0-100).
+        verificar_cancelamento (Callable[[], None] | None): levanta ``ConversaoCancelada``.
+
+    Raises:
+        ErroDocumento: arquivo ilegível, sem senha ou senha incorreta.
+        ConversaoCancelada: o usuário cancelou.
+    """
+    (verificar_cancelamento or _nada)()
+    nome = os.path.basename(caminho)
+    if not os.path.isfile(caminho):
+        raise ErroDocumento(f"Arquivo não encontrado: {nome}")
+    try:
+        doc = pymupdf.open(caminho, filetype="pdf")
+    except (pymupdf.FileDataError, RuntimeError, ValueError) as erro:
+        raise ErroDocumento("Não foi possível abrir este arquivo como PDF.") from erro
+    with doc:
+        if not doc.needs_pass and not doc.is_encrypted:
+            raise ErroDocumento("Este PDF não tem senha.")
+        if doc.needs_pass and not doc.authenticate(senha or ""):
+            raise ErroDocumento("Senha incorreta.")
+        (ao_progredir or _nada)(50)
+        doc.save(destino, garbage=3, deflate=True, encryption=pymupdf.PDF_ENCRYPT_NONE)
+    (ao_progredir or _nada)(100)
+
+
+ANGULOS_ROTACAO = (90, 180, 270)
+
+
+def rotacionar_paginas(caminho, destino, angulo, paginas=None, ao_progredir=None, verificar_cancelamento=None):
+    """Gira páginas do PDF no sentido horário (soma ao giro que a página já tiver).
+
+    Args:
+        caminho (str): PDF de entrada (nunca é alterado).
+        destino (str): PDF a ser criado.
+        angulo (int): 90, 180 ou 270.
+        paginas (list[int] | None): páginas a girar (a partir de 1); None = todas.
+        ao_progredir (Callable[[float], None] | None): recebe o percentual (0-100).
+        verificar_cancelamento (Callable[[], None] | None): levanta ``ConversaoCancelada``.
+
+    Raises:
+        ErroDocumento: ângulo inválido, PDF ilegível ou página inexistente.
+        ConversaoCancelada: o usuário cancelou.
+    """
+    if angulo not in ANGULOS_ROTACAO:
+        raise ErroDocumento("Escolha um ângulo de 90, 180 ou 270 graus.")
+    progredir = ao_progredir or _nada
+    verificar = verificar_cancelamento or _nada
+    with abrir_pdf(caminho) as doc:
+        alvo = paginas or list(range(1, doc.page_count + 1))
+        fora = next((p for p in alvo if p > doc.page_count), None)
+        if fora is not None:
+            raise ErroDocumento(f"O arquivo tem {doc.page_count} páginas; a página {fora} não existe.")
+        for feitas, numero in enumerate(alvo, start=1):
+            verificar()
+            pagina = doc[numero - 1]
+            pagina.set_rotation((pagina.rotation + angulo) % 360)
+            progredir(feitas / len(alvo) * 90)
+        verificar()
+        doc.save(destino, garbage=3, deflate=True)
+    progredir(100)
+
+
+_MARCA_OPACIDADE = 0.25
+_MARCA_COR = (0.5, 0.5, 0.5)
+_MARCA_TAMANHO_MAXIMO = 72
+
+
+def adicionar_marca_dagua(caminho, destino, texto, ao_progredir=None, verificar_cancelamento=None):
+    """Escreve um texto em diagonal, cinza e semitransparente, no centro de cada página.
+
+    Args:
+        caminho (str): PDF de entrada (nunca é alterado).
+        destino (str): PDF a ser criado.
+        texto (str): texto da marca d'água (ex.: "CONFIDENCIAL").
+        ao_progredir (Callable[[float], None] | None): recebe o percentual (0-100).
+        verificar_cancelamento (Callable[[], None] | None): levanta ``ConversaoCancelada``.
+
+    Raises:
+        ErroDocumento: texto vazio ou PDF ilegível.
+        ConversaoCancelada: o usuário cancelou.
+    """
+    texto = (texto or "").strip()
+    if not texto:
+        raise ErroDocumento("Digite o texto da marca d'água.")
+    progredir = ao_progredir or _nada
+    verificar = verificar_cancelamento or _nada
+    with abrir_pdf(caminho) as doc:
+        for indice, pagina in enumerate(doc, start=1):
+            verificar()
+            _carimbar(pagina, texto)
+            progredir(indice / doc.page_count * 90)
+        verificar()
+        doc.save(destino, garbage=3, deflate=True)
+    progredir(100)
+
+
+def _carimbar(pagina, texto):
+    """Desenha o texto girado 45° no centro visível da página (respeitando páginas já giradas)."""
+    visivel = pagina.rect  # já considera a rotação da página
+    diagonal = (visivel.width ** 2 + visivel.height ** 2) ** 0.5
+    # A largura do texto em Helvetica é ~0,5 x tamanho por caractere: cabe em ~70% da diagonal.
+    tamanho = min(_MARCA_TAMANHO_MAXIMO, diagonal * 0.7 / max(1, len(texto) * 0.5))
+    largura_texto = pymupdf.get_text_length(texto, fontname="helv", fontsize=tamanho)
+    centro_visivel = pymupdf.Point(visivel.width / 2, visivel.height / 2)
+    # insert_text trabalha no sistema sem rotação: leva o centro visível para lá.
+    centro = centro_visivel * pagina.derotation_matrix
+    inicio = pymupdf.Point(centro.x - largura_texto / 2, centro.y + tamanho / 3)
+    # O giro visível = ângulo - rotação da página; 45° deixa o texto subindo da esquerda para a direita.
+    giro = pymupdf.Matrix(45 + pagina.rotation)
+    pagina.insert_text(inicio, texto, fontname="helv", fontsize=tamanho, color=_MARCA_COR,
+                       fill_opacity=_MARCA_OPACIDADE, stroke_opacity=_MARCA_OPACIDADE,
+                       morph=(centro, giro), overlay=True)

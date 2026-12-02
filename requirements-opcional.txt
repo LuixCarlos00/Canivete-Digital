@@ -1,0 +1,5 @@
+# Recursos opcionais (o app funciona sem eles; a tela avisa como instalar quando forem escolhidos).
+# Transcrição offline com IA (modelos tiny/base baixados na primeira vez, ~75-145 MB).
+faster-whisper>=1.0
+# Resumo de texto com o Claude, usando a chave de API do próprio usuário.
+anthropic
