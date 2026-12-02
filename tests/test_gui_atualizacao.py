@@ -64,7 +64,7 @@ def app():
     aplicacao.botao_atualizar = _Widget()
     aplicacao._botoes_acao = [_Widget()]
     aplicacao._listas = [_Lista()]
-    aplicacao._tarefa_atual = aplicacao._thread_atual = None
+    aplicacao._tarefas = {}
     aplicacao._atualizacao_em_andamento = False
     aplicacao._aguardando_reinicio = False
     aplicacao._commit_atualizacao = None

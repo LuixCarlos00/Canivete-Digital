@@ -1,8 +1,11 @@
-"""Interface gráfica (Tkinter + ttk).
+"""Interface gráfica (Tkinter + ttk): menu lateral com uma tela por ferramenta.
 
 Regra de ouro do Tkinter: widgets só podem ser alterados pela thread principal.
 Por isso as threads de trabalho nunca tocam na interface: elas colocam funções
 numa fila (``_fila_ui``) que a thread principal esvazia a cada 100 ms.
+
+As telas ficam em ``gui_paginas_*.py`` (mixins); aqui ficam a janela, o menu, o molde comum
+de cada tela (título, resumo, (i), "Salvo em" e botão principal), o rodapé e o tema.
 """
 
 import os
@@ -11,244 +14,103 @@ import sys
 import threading
 import tkinter as tk
 import traceback
-from datetime import datetime
+from dataclasses import dataclass, field
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-from . import atualizador, config
-from .conversor import (
-    DIVIDIR,
-    FERRAMENTAS,
-    IMAGENS_PDF,
-    JUNTAR,
-    MARCA_DAGUA,
-    PROTEGER,
-    REMOVER_SENHA,
-    ROTACIONAR,
-    ConversorEmLote,
-    arquivo_compativel,
-    extensoes_da_ferramenta,
-)
-from .downloader import (
-    TIPO_AUDIO,
-    TIPO_AUDIO_MP3,
-    TIPO_VIDEO,
-    DownloadCancelado,
-    Downloader,
-    limpar_sobras_temporarias,
-)
-from .ferramentas_pdf import ANGULOS_ROTACAO, ConversaoCancelada, IntervaloInvalido, interpretar_intervalo
-from .gui_ferramentas import AbasFerramentasMixin
-from .lote_transcricao import TIPO_ARQUIVO, TIPO_LINK, ItemTranscricao, TranscritorEmLote
-from .transcricao_youtube import ORIGEM_LEGENDA
-from .resumo import MODO_CLAUDE, MODO_LOCAL, MODOS_RESUMO, ErroResumo, Resumidor, ResumoCancelado, chave_do_ambiente
-from .transcriber import MOTOR_GOOGLE, MOTORES_TRANSCRICAO, TranscricaoCancelada, whisper_instalado
-from .utils import (
-    abrir_pasta,
-    e_url_youtube_valida,
-    extrair_urls,
-    caminho_sem_conflito,
-    garantir_pasta,
-    mensagem_de_erro_amigavel,
-    mover_itens,
-)
+from . import arrastar, atualizador, config
+from .downloader import limpar_sobras_temporarias
+from .ferramentas_pdf import ConversaoCancelada
+from .gui_componentes import PALETAS, Info, ListaDeItens
+from .gui_paginas_documentos import PaginasDocumentosMixin
+from .gui_paginas_midia import PaginasMidiaMixin
+from .gui_paginas_texto import PaginasTextoMixin
+from .utils import abrir_pasta, e_url_youtube_valida, extrair_urls, garantir_pasta, mensagem_de_erro_amigavel
 
 INTERVALO_FILA_MS = 100
-
-PALETAS = {
-    "claro": {
-        "fundo": "#EEF1F6", "painel": "#FFFFFF", "texto": "#1F2937", "suave": "#6B7280",
-        "destaque": "#2563EB", "destaque_ativo": "#1D4ED8", "borda": "#D1D5DB",
-        "campo": "#FFFFFF", "selecao": "#DBEAFE", "perigo": "#DC2626", "perigo_ativo": "#B91C1C",
-    },
-    "escuro": {
-        "fundo": "#0F172A", "painel": "#1E293B", "texto": "#F1F5F9", "suave": "#94A3B8",
-        "destaque": "#3B82F6", "destaque_ativo": "#2563EB", "borda": "#334155",
-        "campo": "#0F172A", "selecao": "#1E3A8A", "perigo": "#EF4444", "perigo_ativo": "#DC2626",
-    },
-}
+LARGURA_MENU = 250
+_MARGEM = 28  # respiro lateral do conteúdo
 
 
-class Tooltip:
-    """Dica flutuante simples para widgets ttk, que não têm opção nativa de tooltip."""
+@dataclass
+class Pagina:
+    """Uma tela do app (uma ferramenta).
 
-    def __init__(self, widget, texto):
-        self.widget = widget
-        self.texto = texto
-        self.janela = None
-        widget.bind("<Enter>", self._mostrar)
-        widget.bind("<Leave>", self._ocultar)
-        widget.bind("<ButtonPress>", self._ocultar)
-        widget.bind("<Destroy>", self._ocultar)
-
-    def _mostrar(self, _evento=None):
-        if self.janela is not None or not self.widget.winfo_viewable():
-            return
-        x = self.widget.winfo_rootx() + self.widget.winfo_width() // 2
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 8
-        self.janela = tk.Toplevel(self.widget)
-        self.janela.wm_overrideredirect(True)
-        self.janela.wm_attributes("-topmost", True)
-        self.janela.geometry(f"+{x}+{y}")
-        tk.Label(self.janela, text=self.texto, justify=tk.LEFT, background="#0F172A",
-                 foreground="#F1F5F9", relief=tk.SOLID, borderwidth=1, padx=8, pady=5,
-                 font="TkSmallCaptionFont").pack()
-
-    def _ocultar(self, _evento=None):
-        if self.janela is not None:
-            self.janela.destroy()
-            self.janela = None
-
-
-class ListaDeItens(ttk.Frame):
-    """Lista com barra de rolagem, botões de remover/limpar e contador de itens.
-
-    Guarda o valor real de cada linha (link, caminho ou ``ItemTranscricao``) separado
-    do texto exibido, e ignora itens repetidos.
+    Attributes:
+        chave (str): identificador (usado no menu).
+        quadro (ttk.Frame): a tela inteira.
+        corpo (ttk.Frame): área livre para os controles da ferramenta.
+        barra (ttk.Frame): rodapé da tela, onde fica o botão principal (à direita).
+        pasta (Callable[[], str] | None): pasta onde os resultados são salvos.
+        label_pasta (ttk.Label | None): o "Salvo em: ..." clicável.
     """
 
-    def __init__(self, pai, nome_item="item", altura=8, com_ordenacao=False, ao_mudar=None):
-        """
-        Args:
-            pai (tk.Widget): widget pai.
-            nome_item (str): usado no contador (ex.: "link" -> "3 link(s) na lista").
-            altura (int): quantidade de linhas visíveis.
-            com_ordenacao (bool): mostra os botões Subir/Descer (quando a ordem importa).
-            ao_mudar (Callable[[], None] | None): chamado quando itens entram/saem ou a seleção muda.
-        """
-        super().__init__(pai, style="Painel.TFrame")
-        self._valores = []
-        self._ao_mudar = ao_mudar
-        self._nome_item = nome_item
-        self.bloqueada = False  # durante uma operação a lista não pode ser alterada pelo usuário
-
-        self.listbox = tk.Listbox(self, height=altura, selectmode=tk.EXTENDED, activestyle="none",
-                                  relief=tk.FLAT, borderwidth=0, highlightthickness=1)
-        rolagem = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.listbox.yview)
-        self.listbox.configure(yscrollcommand=rolagem.set)
-        self.listbox.grid(row=0, column=0, sticky="nsew")
-        rolagem.grid(row=0, column=1, sticky="ns")
-        self.listbox.bind("<Delete>", lambda _e: self.remover_selecionados())
-        if ao_mudar:
-            self.listbox.bind("<<ListboxSelect>>", lambda _e: ao_mudar())
-
-        barra = ttk.Frame(self, style="Painel.TFrame")
-        barra.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        self._botoes_ordenacao = []
-        if com_ordenacao:
-            for texto, delta in (("Subir", -1), ("Descer", 1)):
-                botao = ttk.Button(barra, text=texto, command=lambda d=delta: self.mover(d))
-                botao.pack(side=tk.LEFT, padx=(0, 6))
-                self._botoes_ordenacao.append(botao)
-        self.botao_remover = ttk.Button(barra, text="Remover selecionados", command=self.remover_selecionados)
-        self.botao_remover.pack(side=tk.LEFT)
-        self.botao_limpar = ttk.Button(barra, text="Limpar lista", command=self.limpar)
-        self.botao_limpar.pack(side=tk.LEFT, padx=6)
-        self.contador = ttk.Label(barra, style="Dica.TLabel")
-        self.contador.pack(side=tk.RIGHT)
-
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        self._atualizar_contador()
-
-    @property
-    def valores(self):
-        """list: cópia dos valores na ordem da lista."""
-        return list(self._valores)
-
-    @property
-    def botoes(self):
-        """list[ttk.Button]: botões que devem ser travados durante uma operação."""
-        return self._botoes_ordenacao + [self.botao_remover, self.botao_limpar]
-
-    def adicionar(self, valor, rotulo):
-        """Adiciona um item, se ainda não estiver na lista.
-
-        Args:
-            valor (object): valor real do item.
-            rotulo (str): texto exibido.
-
-        Returns:
-            bool: True se foi adicionado (False se já existia).
-        """
-        if self.bloqueada or valor in self._valores:
-            return False
-        self._valores.append(valor)
-        self.listbox.insert(tk.END, f"  {rotulo}")  # Listbox não tem padding interno
-        self.listbox.see(tk.END)
-        self._atualizar_contador()
-        return True
-
-    def mover(self, delta):
-        """Sobe (-1) ou desce (+1) as linhas selecionadas, mantendo-as selecionadas.
-
-        Args:
-            delta (int): -1 sobe, +1 desce.
-        """
-        if self.bloqueada:
-            return
-        rotulos = list(self.listbox.get(0, tk.END))
-        indices = list(self.listbox.curselection())
-        pares, novos_indices = mover_itens(list(zip(self._valores, rotulos)), indices, delta)
-        self._valores = [valor for valor, _ in pares]
-        self.listbox.delete(0, tk.END)
-        for _, rotulo in pares:
-            self.listbox.insert(tk.END, rotulo)
-        for indice in novos_indices:
-            self.listbox.selection_set(indice)
-        if novos_indices:
-            self.listbox.see(novos_indices[0])
-
-    def remover_selecionados(self):
-        """Remove as linhas selecionadas."""
-        if self.bloqueada:
-            return
-        for indice in sorted(self.listbox.curselection(), reverse=True):
-            self.listbox.delete(indice)
-            del self._valores[indice]
-        self._atualizar_contador()
-
-    def remover_valores(self, valores):
-        """Remove da lista os valores indicados (ex.: os itens já processados com sucesso).
-
-        Args:
-            valores (Iterable): valores a remover; os que não estiverem na lista são ignorados.
-        """
-        remover = set(valores)
-        for indice in range(len(self._valores) - 1, -1, -1):
-            if self._valores[indice] in remover:
-                self.listbox.delete(indice)
-                del self._valores[indice]
-        self._atualizar_contador()
-
-    def limpar(self):
-        """Esvazia a lista."""
-        if self.bloqueada:
-            return
-        self.listbox.delete(0, tk.END)
-        self._valores.clear()
-        self._atualizar_contador()
-
-    def selecionado(self):
-        """O valor da primeira linha selecionada, ou o primeiro da lista, ou None se vazia.
-
-        Returns:
-            object | None: valor escolhido.
-        """
-        selecao = self.listbox.curselection()
-        if selecao:
-            return self._valores[selecao[0]]
-        return self._valores[0] if self._valores else None
-
-    def _atualizar_contador(self):
-        if getattr(self, "_ao_mudar", None):
-            self._ao_mudar()
-        total = len(self._valores)
-        self.contador.configure(
-            text=f"{total} {self._nome_item}(s) na lista" if total else f"Nenhum {self._nome_item} na lista ainda")
+    chave: str
+    quadro: ttk.Frame
+    corpo: ttk.Frame
+    barra: ttk.Frame
+    pasta: object = None
+    label_pasta: object = field(default=None, repr=False)
+    botoes: list = field(default_factory=list, repr=False)  # travados só enquanto ESTA tela trabalha
+    listas: list = field(default_factory=list, repr=False)
+    area_pasta: object = field(default=None, repr=False)
+    area_trabalho: object = field(default=None, repr=False)
+    progresso: object = field(default=None, repr=False)
+    status: object = field(default=None, repr=False)
+    titulo: str = ""
+    resumo: str = ""
+    ajuda: str = ""
+    botao_principal: object = field(default=None, repr=False)
 
 
-class Aplicacao(AbasFerramentasMixin):
-    """Janela principal com as abas Baixar, Transcrever, Documentos, Imagens, Mídia e Utilitários."""
+def caminho_amigavel(pasta):
+    """Mostra a pasta a partir de Downloads, que é como o usuário a encontra (ex.: "Downloads › Canivete Digital › Videos").
+
+    Args:
+        pasta (str): caminho completo.
+
+    Returns:
+        str: caminho curto com "›" entre as pastas.
+    """
+    base = os.path.dirname(config.PASTA_BASE)
+    if os.path.commonpath([os.path.abspath(pasta), os.path.abspath(base)]) == os.path.abspath(base):
+        partes = [os.path.basename(base)] + os.path.relpath(pasta, base).split(os.sep)
+        return " › ".join(p for p in partes if p and p != ".")
+    return pasta
+
+
+def encurtar(texto, maximo=60):
+    """Corta o meio de textos longos ("início…fim"), para caber sem empurrar os botões.
+
+    Args:
+        texto (str): texto original.
+        maximo (int): tamanho máximo.
+
+    Returns:
+        str: o texto, ou a versão encurtada com "…".
+    """
+    if len(texto) <= maximo:
+        return texto
+    metade = (maximo - 1) // 2
+    return f"{texto[:metade]}…{texto[-(maximo - 1 - metade):]}"
+
+
+@dataclass
+class _GrupoMenu:
+    """Um grupo recolhível do menu lateral (ex.: "PDF")."""
+
+    texto: str
+    aberto: bool = False
+    chaves: list = field(default_factory=list)
+    bloco: object = None
+    cabecalho: object = None
+    seta: object = None
+    rotulo: object = None
+    contador: object = None
+    itens: object = None
+
+
+class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
+    """Janela principal: menu lateral à esquerda, a ferramenta escolhida à direita."""
 
     def __init__(self, root):
         """
@@ -257,8 +119,10 @@ class Aplicacao(AbasFerramentasMixin):
         """
         self.root = root
         self._fila_ui = queue.Queue()
-        self._tarefa_atual = None  # Downloader ou TranscritorEmLote em execução (para cancelar)
-        self._thread_atual = None
+        # Uma tarefa por tela (chave da tela -> (tarefa, thread)): as ferramentas trabalham ao mesmo
+        # tempo, independentes; só a tela ocupada fica travada.
+        self._tarefas = {}
+        self._pagina_em_construcao = None
         self._tema = "escuro"
         self._atualizacao_em_andamento = False
         self._aguardando_reinicio = False  # atualizado, mas ainda rodando o código antigo
@@ -266,19 +130,25 @@ class Aplicacao(AbasFerramentasMixin):
         self._botoes_acao = []
         self._listas = []
         self._textos = []
+        self._com_tema_proprio = []
+        self._paginas = {}
+        self._itens_menu = {}
+        self._pagina_atual = None
 
         root.title(config.NOME_APP)
         self._definir_icone(root)
-        root.geometry("980x800")
-        root.minsize(820, 660)
+        root.geometry("1080x760")
+        root.minsize(920, 640)
         root.protocol("WM_DELETE_WINDOW", self._ao_fechar)
 
         self._configurar_fontes()
+        self._arrastar = arrastar.ativar(root)  # False: segue sem arrastar-e-soltar (só os botões)
         self.estilo = ttk.Style(root)
         self.estilo.theme_use("clam")  # o tema "clam" aceita cores personalizadas em todos os sistemas
 
         self._montar_layout()
         self._aplicar_tema()
+        self._mostrar_pagina("inicio")  # grupos começam fechados: abre na tela de boas-vindas
         self.root.after(INTERVALO_FILA_MS, self._processar_fila_ui)
 
     def _definir_icone(self, root):
@@ -300,10 +170,13 @@ class Aplicacao(AbasFerramentasMixin):
         try:
             png = os.path.join(pasta, "icone-64.png")
             if os.path.exists(png):  # PhotoImage funciona em todos os sistemas (ref. precisa ficar viva)
-                self._icone_img = tk.PhotoImage(file=png)
+                self._icone_img = tk.PhotoImage(master=root, file=png)
                 root.iconphoto(True, self._icone_img)
         except tk.TclError:
             pass
+
+    # ------------------------------------------------------------------ layout
+
 
     # ------------------------------------------------------------------ layout
 
@@ -311,264 +184,370 @@ class Aplicacao(AbasFerramentasMixin):
         familia = "Segoe UI" if sys.platform == "win32" else tkfont.nametofont("TkDefaultFont").actual("family")
         for nome in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
             tkfont.nametofont(nome).configure(family=familia, size=10)
-        self.fonte_titulo = tkfont.Font(family=familia, size=17, weight="bold")
-        self.fonte_secao = tkfont.Font(family=familia, size=11, weight="bold")
+        self.fonte_marca = tkfont.Font(family=familia, size=12, weight="bold")
+        self.fonte_titulo = tkfont.Font(family=familia, size=16, weight="bold")
+        self.fonte_secao = tkfont.Font(family=familia, size=10, weight="bold")
+        self.fonte_grupo = tkfont.Font(family=familia, size=8, weight="bold")
+        self.fonte_menu = tkfont.Font(family=familia, size=10)
+        self.fonte_menu_ativo = tkfont.Font(family=familia, size=10, weight="bold")
         self.fonte_botao_destaque = tkfont.Font(family=familia, size=10, weight="bold")
+        self.fonte_link = tkfont.Font(family=familia, size=9, underline=True)
+        self.fonte_pequena = tkfont.Font(family=familia, size=9)
 
     def _montar_layout(self):
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(1, weight=1)
+        self.root.columnconfigure(2, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        self._montar_menu()
+        self.divisoria = tk.Frame(self.root, width=1)
+        self.divisoria.grid(row=0, column=1, sticky="ns")
 
-        cabecalho = ttk.Frame(self.root, padding=(20, 16, 20, 8))
-        cabecalho.grid(row=0, column=0, sticky="ew")
-        cabecalho.columnconfigure(0, weight=1)
-        ttk.Label(cabecalho, text=config.NOME_APP, style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(cabecalho, text="Baixe e edite vídeos e áudios, transcreva falas, converta PDFs e imagens, e mais.",
-                  style="Subtitulo.TLabel").grid(row=1, column=0, sticky="w")
+        conteudo = ttk.Frame(self.root, style="Painel.TFrame")
+        conteudo.grid(row=0, column=2, sticky="nsew")
+        conteudo.columnconfigure(0, weight=1)
+        conteudo.rowconfigure(0, weight=1)
+        self.area = ttk.Frame(conteudo, style="Painel.TFrame")
+        self.area.grid(row=0, column=0, sticky="nsew")
+        self.area.columnconfigure(0, weight=1)
+        self.area.rowconfigure(0, weight=1)
+        self._montar_rodape(conteudo)
 
-        botoes_cabecalho = ttk.Frame(cabecalho)
-        botoes_cabecalho.grid(row=0, column=1, rowspan=2, sticky="e")
-        self.botao_atualizar = ttk.Button(botoes_cabecalho, text="Atualizar",
-                                          command=self._verificar_atualizacao)
-        self.botao_atualizar.pack(side=tk.LEFT, padx=(0, 8))
-        Tooltip(self.botao_atualizar,
-                "Verifica se há uma versão nova do programa no GitHub e, se houver, atualiza.")
-        self.botao_tema = ttk.Button(botoes_cabecalho, text="Modo claro", command=self._alternar_tema)
-        self.botao_tema.pack(side=tk.LEFT)
+        self._rotulos_menu = {}
+        self._grupos = []
+        self._grupo_da_pagina = {}
+        for grupo, paginas in self._grupos_do_menu():
+            self._grupo_menu(grupo)
+            for chave, rotulo, montar in paginas:
+                montar()
+                self._pagina_em_construcao = None
+                self._rotulos_menu[chave] = rotulo
+                self._item_menu(chave, rotulo)
+        self._montar_inicio()
 
-        abas = ttk.Notebook(self.root)
-        abas.grid(row=1, column=0, sticky="nsew", padx=20)
-        # Rótulos curtos: com 6 abas, os nomes longos não cabem na largura da janela.
-        abas.add(self._montar_aba_video_audio(abas), text=" Vídeo e áudio ")
-        abas.add(self._montar_aba_transcrever(abas), text=" Transcrever ")
-        abas.add(self._montar_aba_converter(abas), text=" Documentos PDF ")
-        abas.add(self._montar_aba_imagens(abas), text=" Imagens ")
-        abas.add(self._montar_aba_utilitarios(abas), text=" Utilitários ")
+    def _grupos_do_menu(self):
+        """Ordem do menu: (grupo, [(chave, rótulo, função que monta a tela)])."""
+        return [
+            ("Vídeo e áudio", self._paginas_video_audio()),
+            ("Transcrição", self._paginas_transcricao()),
+            ("PDF", self._paginas_pdf()),
+            ("Imagens", self._paginas_imagens()),
+            ("Utilitários", self._paginas_utilitarios()),
+        ]
 
-        self._montar_rodape()
+    # ------------------------------------------------------------------- menu
 
-    def _secao(self, pai, linha, titulo, dica=None):
-        ttk.Label(pai, text=titulo, style="Secao.TLabel").grid(row=linha, column=0, sticky="w", pady=(10, 0))
-        if dica:
-            ttk.Label(pai, text=dica, style="Dica.TLabel", wraplength=820, justify=tk.LEFT) \
-                .grid(row=linha + 1, column=0, sticky="w", pady=(2, 6))
+    def _montar_menu(self):
+        self.menu = tk.Frame(self.root, width=LARGURA_MENU)
+        self.menu.grid(row=0, column=0, sticky="ns")
+        self.menu.grid_propagate(False)
+        self.menu.columnconfigure(0, weight=1)
+        self.menu.rowconfigure(1, weight=1)
 
-    def _campo_de_link(self, pai, linha, ao_adicionar, texto_botao="Adicionar"):
-        """Campo para colar links + botões Colar e Adicionar. Retorna (frame, entry)."""
-        frame = ttk.Frame(pai, style="Painel.TFrame")
-        frame.grid(row=linha, column=0, sticky="ew")
-        frame.columnconfigure(0, weight=1)
-        entry = ttk.Entry(frame)
-        entry.grid(row=0, column=0, sticky="ew", ipady=3)
-        entry.bind("<Return>", lambda _e: ao_adicionar())
-        self._botao(frame, "Colar", lambda: self._colar_e_adicionar(entry, ao_adicionar)) \
-            .grid(row=0, column=1, padx=(8, 0))
-        self._botao(frame, texto_botao, ao_adicionar).grid(row=0, column=2, padx=(8, 0))
-        return frame, entry
+        self.marca = tk.Frame(self.menu)
+        self.marca.grid(row=0, column=0, sticky="ew", padx=18, pady=(18, 8))
+        if getattr(self, "_icone_img", None) is not None:
+            self._icone_marca = self._icone_img.subsample(max(1, self._icone_img.width() // 28))
+            self.label_icone_marca = tk.Label(self.marca, image=self._icone_marca)
+            self.label_icone_marca.pack(side=tk.LEFT, padx=(0, 10))
+        self.label_marca = tk.Label(self.marca, text=config.NOME_APP, font=self.fonte_marca)
+        self.label_marca.pack(side=tk.LEFT)
 
-    def _nova_lista(self, pai, nome_item, altura, com_ordenacao=False, ao_mudar=None):
-        """Cria uma ``ListaDeItens`` já registrada para tema e travamento durante operações."""
-        lista = ListaDeItens(pai, nome_item=nome_item, altura=altura, com_ordenacao=com_ordenacao, ao_mudar=ao_mudar)
-        self._listas.append(lista)
-        return lista
+        # Menu com rolagem: em telas baixas as 19 ferramentas não cabem de uma vez.
+        self.menu_canvas = tk.Canvas(self.menu, highlightthickness=0, borderwidth=0, width=LARGURA_MENU)
+        self.menu_canvas.grid(row=1, column=0, sticky="nsew")
+        self.menu_itens = tk.Frame(self.menu_canvas)
+        janela = self.menu_canvas.create_window(0, 0, window=self.menu_itens, anchor="nw")
+        self.menu_itens.bind("<Configure>", lambda _e: self.menu_canvas.configure(
+            scrollregion=self.menu_canvas.bbox("all")))
+        self.menu_canvas.bind("<Configure>", lambda e: self.menu_canvas.itemconfigure(janela, width=e.width))
+        for evento in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.menu_canvas.bind_all(evento, self._rolar_menu, add="+")
 
-    def _montar_aba_video_audio(self, abas):
-        """Aba única de vídeo e áudio: baixar do YouTube ou editar arquivos do computador.
+        self._widgets_menu = [self.menu, self.marca, self.label_marca, self.menu_itens]
+        if hasattr(self, "label_icone_marca"):
+            self._widgets_menu.append(self.label_icone_marca)
 
-        As duas partes têm listas diferentes (links x arquivos), então ficam em painéis separados
-        e a escolha no topo só alterna qual aparece; o que estiver nas listas é preservado.
+    def _rolar_menu(self, evento):
+        # Só rola o menu quando o mouse está sobre ele (bind_all pega a roda em qualquer lugar).
+        x, y = self.root.winfo_pointerxy()
+        alvo = self.root.winfo_containing(x, y)
+        if alvo is None or not str(alvo).startswith(str(self.menu)):
+            return
+        if self.menu_canvas.bbox("all") and self.menu_canvas.bbox("all")[3] <= self.menu_canvas.winfo_height():
+            return  # tudo cabe: nada para rolar
+        passo = -1 if getattr(evento, "num", 0) == 4 or getattr(evento, "delta", 0) > 0 else 1
+        self.menu_canvas.yview_scroll(passo, "units")
+
+    def _grupo_menu(self, texto):
+        """Cabeçalho de grupo recolhível (clique abre/fecha). Os grupos começam fechados."""
+        grupo = _GrupoMenu(texto)
+        grupo.bloco = tk.Frame(self.menu_itens)
+        grupo.bloco.pack(fill=tk.X, pady=(2, 0))
+        grupo.cabecalho = tk.Frame(grupo.bloco, cursor="hand2", takefocus=1, highlightthickness=1)
+        grupo.cabecalho.pack(fill=tk.X, padx=8)
+        grupo.seta = tk.Canvas(grupo.cabecalho, width=10, height=10, highlightthickness=0, borderwidth=0)
+        grupo.seta.pack(side=tk.LEFT, padx=(10, 8))
+        grupo.rotulo = tk.Label(grupo.cabecalho, text=texto.upper(), font=self.fonte_grupo, anchor="w")
+        grupo.rotulo.pack(side=tk.LEFT, pady=7)
+        grupo.contador = tk.Label(grupo.cabecalho, font=self.fonte_grupo)
+        grupo.contador.pack(side=tk.RIGHT, padx=(0, 10))
+        grupo.itens = tk.Frame(grupo.bloco)  # só é exibido quando o grupo está aberto
+        for widget in (grupo.cabecalho, grupo.seta, grupo.rotulo, grupo.contador):
+            widget.bind("<Button-1>", lambda _e, g=grupo: self._alternar_grupo(g))
+            widget.bind("<Enter>", lambda _e, g=grupo: self._pintar_grupo(g, hover=True))
+            widget.bind("<Leave>", lambda _e, g=grupo: self._pintar_grupo(g))
+        for tecla in ("<Return>", "<space>"):
+            grupo.cabecalho.bind(tecla, lambda _e, g=grupo: self._alternar_grupo(g))
+        self._grupos.append(grupo)
+
+    def _alternar_grupo(self, grupo, aberto=None):
+        """Abre/fecha o grupo (``aberto`` força um estado)."""
+        grupo.aberto = (not grupo.aberto) if aberto is None else aberto
+        if grupo.aberto:
+            grupo.itens.pack(fill=tk.X, pady=(0, 6))
+        else:
+            grupo.itens.pack_forget()
+        self._pintar_grupo(grupo)
+        self._atualizar_contadores_grupos()
+
+    def _pintar_grupo(self, grupo, hover=False):
+        c = PALETAS[self._tema]
+        fundo = c["lateral_hover"] if hover else c["lateral"]
+        # O grupo da ferramenta aberta fica com o nome mais forte: dá para se achar com tudo fechado.
+        tem_ativa = self._grupo_da_pagina.get(self._pagina_atual) is grupo
+        for widget in (grupo.cabecalho, grupo.seta, grupo.rotulo, grupo.contador):
+            widget.configure(bg=fundo)
+        grupo.cabecalho.configure(highlightbackground=fundo, highlightcolor=c["destaque"])
+        grupo.rotulo.configure(fg=c["texto"] if tem_ativa else c["suave"])
+        grupo.contador.configure(fg=c["menu_ativo"])
+        for widget in (grupo.bloco, grupo.itens):
+            widget.configure(bg=c["lateral"])
+        cor = c["texto"] if tem_ativa else c["suave"]
+        grupo.seta.delete("all")
+        pontos = (1, 2, 9, 2, 5, 8) if grupo.aberto else (2, 1, 8, 5, 2, 9)  # ▼ aberto, ▶ fechado (desenhados)
+        grupo.seta.create_polygon(*pontos, fill=cor, outline=cor)
+
+    def _atualizar_contadores_grupos(self):
+        """Com o grupo fechado, o cabeçalho avisa quantas ferramentas dele estão trabalhando."""
+        for grupo in self._grupos:
+            rodando = sum(1 for chave in self._tarefas if chave in grupo.chaves)
+            texto = f"{rodando} ativa" if rodando == 1 else f"{rodando} ativas"
+            grupo.contador.configure(text=texto if rodando and not grupo.aberto else "")
+
+    def _montar_inicio(self):
+        """Tela de boas-vindas: explica onde está cada ferramenta (o menu começa todo fechado)."""
+        quadro = ttk.Frame(self.area, style="Painel.TFrame", padding=(_MARGEM, 24, _MARGEM, 18))
+        quadro.grid(row=0, column=0, sticky="nsew")
+        quadro.columnconfigure(0, weight=1)
+        ttk.Label(quadro, text="Boas-vindas", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(quadro, text="Clique no nome de um grupo, no menu ao lado, para ver as ferramentas dele.",
+                  style="Suave.TLabel").grid(row=1, column=0, sticky="w", pady=(2, 22))
+        for linha, grupo in enumerate(self._grupos, start=2):
+            bloco = ttk.Frame(quadro, style="Painel.TFrame")
+            bloco.grid(row=linha, column=0, sticky="w", pady=(0, 14))
+            titulo = ttk.Label(bloco, text=grupo.texto, style="Link.TLabel", cursor="hand2")
+            titulo.configure(font=self.fonte_secao)
+            titulo.pack(anchor="w")
+            titulo.bind("<Button-1>", lambda _e, g=grupo: self._abrir_grupo_e_primeira(g))
+            descricao = ttk.Label(bloco, text=", ".join(self._rotulos_menu[c] for c in grupo.chaves) + ".",
+                                  style="Suave.TLabel", wraplength=700, justify=tk.LEFT)
+            descricao.pack(anchor="w", pady=(2, 0))
+        quadro.grid_remove()
+        self._paginas["inicio"] = Pagina("inicio", quadro, quadro, quadro)
+
+    def _abrir_grupo_e_primeira(self, grupo):
+        self._alternar_grupo(grupo, aberto=True)
+        self._mostrar_pagina(grupo.chaves[0])
+
+    def _item_menu(self, chave, rotulo):
+        grupo = self._grupos[-1]
+        grupo.chaves.append(chave)
+        self._grupo_da_pagina[chave] = grupo
+        item = tk.Label(grupo.itens, text=rotulo, anchor="w", padx=18, pady=3, cursor="hand2",
+                        font=self.fonte_menu, takefocus=1, highlightthickness=1)
+        item.pack(fill=tk.X, padx=(16, 8))
+        item.bind("<Button-1>", lambda _e: self._mostrar_pagina(chave))
+        item.bind("<Return>", lambda _e: self._mostrar_pagina(chave))
+        item.bind("<space>", lambda _e: self._mostrar_pagina(chave))
+        item.bind("<Up>", lambda _e: self._mover_foco_menu(chave, -1))
+        item.bind("<Down>", lambda _e: self._mover_foco_menu(chave, 1))
+        item.bind("<Enter>", lambda _e: self._pintar_item(chave, hover=True))
+        item.bind("<Leave>", lambda _e: self._pintar_item(chave))
+        self._itens_menu[chave] = item
+
+    def _mover_foco_menu(self, chave, delta):
+        chaves = [c for c, item in self._itens_menu.items() if item.winfo_ismapped()]  # só de grupos abertos
+        destino = chaves[(chaves.index(chave) + delta) % len(chaves)]
+        self._itens_menu[destino].focus_set()
+        self._mostrar_pagina(destino)
+
+    def _pintar_item(self, chave, hover=False):
+        c = PALETAS[self._tema]
+        item = self._itens_menu[chave]
+        ativo = chave == self._pagina_atual
+        fundo = c["lateral_selecao"] if ativo else (c["lateral_hover"] if hover else c["lateral"])
+        item.configure(bg=fundo, fg=c["menu_ativo"] if ativo else c["texto"],
+                       font=self.fonte_menu_ativo if ativo else self.fonte_menu,
+                       highlightbackground=fundo, highlightcolor=c["destaque"])
+
+    def _mostrar_pagina(self, chave):
+        """Troca a ferramenta visível (as listas e campos de cada tela são preservados)."""
+        for nome, pagina in self._paginas.items():
+            if nome == chave:
+                pagina.quadro.grid()
+            else:
+                pagina.quadro.grid_remove()
+        self._pagina_atual = chave
+        for nome in self._itens_menu:
+            self._pintar_item(nome)
+        for grupo in self._grupos:
+            self._pintar_grupo(grupo)
+        pagina = self._paginas[chave]
+        if pagina.label_pasta is not None:
+            self._atualizar_pasta(pagina)
+
+    # ------------------------------------------------------- molde das telas
+
+    def _nova_pagina(self, chave, titulo, resumo, ajuda, pasta=None):
+        """Cria a tela de uma ferramenta já com o molde comum.
+
+        Args:
+            chave (str): identificador da tela.
+            titulo (str): nome da ferramenta.
+            resumo (str): uma frase dizendo o que ela faz (linguagem do dia a dia).
+            ajuda (str): explicação completa/técnica, mostrada no (i) ao lado do título.
+            pasta (str | Callable[[], str] | None): onde os resultados são salvos.
+
+        Returns:
+            Pagina: a tela (use ``corpo`` para os controles e ``_acao`` para o botão principal).
         """
-        aba = ttk.Frame(abas, style="Painel.TFrame")
-        aba.columnconfigure(0, weight=1)
-        aba.rowconfigure(1, weight=1)
+        quadro = ttk.Frame(self.area, style="Painel.TFrame", padding=(_MARGEM, 24, _MARGEM, 18))
+        quadro.grid(row=0, column=0, sticky="nsew")
+        quadro.columnconfigure(0, weight=1)
+        quadro.rowconfigure(2, weight=1)
 
-        seletor = ttk.Frame(aba, style="Painel.TFrame", padding=(18, 16, 18, 0))
-        seletor.grid(row=0, column=0, sticky="ew")
-        ttk.Label(seletor, text="De onde vem o vídeo ou áudio?", style="Secao.TLabel").pack(side=tk.LEFT)
-        self.origem_video_audio = tk.StringVar(value="youtube")
-        paineis = {"youtube": self._montar_aba_baixar(aba), "computador": self._montar_aba_midia(aba)}
-        for valor, texto in (("youtube", "Baixar do YouTube (link)"), ("computador", "Editar arquivo do computador")):
-            ttk.Radiobutton(seletor, text=texto, value=valor, variable=self.origem_video_audio, style="Painel.TRadiobutton",
-                            command=lambda: self._alternar_frames(paineis, self.origem_video_audio.get())) \
-                .pack(side=tk.LEFT, padx=(24, 0))
-        ttk.Separator(aba).grid(row=0, column=0, sticky="sew", padx=18)
-        for painel in paineis.values():
-            painel.grid(row=1, column=0, sticky="nsew")
-        self._alternar_frames(paineis, "youtube")
-        return aba
+        cabecalho = ttk.Frame(quadro, style="Painel.TFrame")
+        cabecalho.grid(row=0, column=0, sticky="w")
+        ttk.Label(cabecalho, text=titulo, style="Titulo.TLabel").pack(side=tk.LEFT)
+        Info(cabecalho, ajuda).pack(side=tk.LEFT, padx=(10, 0), pady=(4, 0))
+        ttk.Label(quadro, text=resumo, style="Suave.TLabel").grid(row=1, column=0, sticky="w", pady=(2, 18))
 
-    def _montar_aba_baixar(self, abas):
-        aba = ttk.Frame(abas, style="Painel.TFrame", padding=18)
-        aba.columnconfigure(0, weight=1)
-        aba.rowconfigure(3, weight=1)
+        corpo = ttk.Frame(quadro, style="Painel.TFrame")
+        corpo.grid(row=2, column=0, sticky="nsew")
+        corpo.columnconfigure(0, weight=1)
 
-        self._secao(aba, 0, "1. Adicione os links",
-                    "Cole um ou vários links de uma vez (um por linha, ou separados por espaço/vírgula) "
-                    "e clique em Adicionar. O botão Colar já cola e adiciona.")
-        _, self.entry_baixar = self._campo_de_link(aba, 2, self._adicionar_links_baixar)
+        barra = ttk.Frame(quadro, style="Painel.TFrame")
+        barra.grid(row=3, column=0, sticky="ew", pady=(16, 0))
+        pagina = Pagina(chave, quadro, corpo, barra, pasta=pasta if callable(pasta) or pasta is None else (lambda: pasta))
+        pagina.titulo, pagina.resumo, pagina.ajuda = titulo, resumo, ajuda
+        self._pagina_em_construcao = pagina
+        pagina.area_pasta = ttk.Frame(barra, style="Painel.TFrame")
+        pagina.area_pasta.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        if pasta is not None:
+            ttk.Label(pagina.area_pasta, text="Salvo em:", style="Suave.TLabel").pack(side=tk.LEFT)
+            pagina.label_pasta = ttk.Label(pagina.area_pasta, style="Link.TLabel", cursor="hand2")
+            pagina.label_pasta.pack(side=tk.LEFT, padx=(4, 0))
+            pagina.label_pasta.bind("<Button-1>", lambda _e: abrir_pasta(garantir_pasta(pagina.pasta())))
+            self._atualizar_pasta(pagina)
+        # Aparece no lugar do "Salvo em" enquanto esta ferramenta trabalha.
+        pagina.area_trabalho = ttk.Frame(barra, style="Painel.TFrame")
+        pagina.progresso = ttk.Progressbar(pagina.area_trabalho, orient=tk.HORIZONTAL, mode="determinate",
+                                           maximum=100, length=200)
+        pagina.progresso.pack(side=tk.LEFT)
+        ttk.Button(pagina.area_trabalho, text="Cancelar", style="Perigo.TButton",
+                   command=lambda: self._cancelar(chave)).pack(side=tk.RIGHT, padx=(12, 12))
+        pagina.status = ttk.Label(pagina.area_trabalho, style="Suave.TLabel")
+        pagina.status.pack(side=tk.LEFT, padx=(12, 0), fill=tk.X, expand=True)
+        quadro.grid_remove()
+        self._paginas[chave] = pagina
+        return pagina
 
-        self.lista_baixar = ListaDeItens(aba, nome_item="link")
-        self.lista_baixar.grid(row=3, column=0, sticky="nsew", pady=(10, 0))
-        self._listas.append(self.lista_baixar)
+    def _atualizar_pasta(self, pagina):
+        if pagina.label_pasta is not None:
+            pagina.label_pasta.configure(text=encurtar(caminho_amigavel(pagina.pasta())))
 
-        self._secao(aba, 4, "2. Escolha o formato")
-        formatos = ttk.Frame(aba, style="Painel.TFrame")
-        formatos.grid(row=5, column=0, sticky="w", pady=(4, 0))
-        self.formato = tk.StringVar(value=TIPO_VIDEO)
-        ttk.Radiobutton(formatos, text="Vídeo  (MP4, até 1080p)", value=TIPO_VIDEO, variable=self.formato,
-                        style="Painel.TRadiobutton").pack(side=tk.LEFT)
-        ttk.Radiobutton(formatos, text="Áudio  (M4A)", value=TIPO_AUDIO, variable=self.formato,
-                        style="Painel.TRadiobutton").pack(side=tk.LEFT, padx=(24, 0))
-        ttk.Radiobutton(formatos, text="Áudio  (MP3)", value=TIPO_AUDIO_MP3, variable=self.formato,
-                        style="Painel.TRadiobutton").pack(side=tk.LEFT, padx=(24, 0))
+    def _acao(self, pagina, texto, comando):
+        """Botão principal da tela (canto inferior direito, travado durante operações)."""
+        botao = self._botao(pagina.barra, texto, comando, destaque=True)
+        # Empacotado antes dos outros: se faltar espaço, quem encolhe é o texto, nunca o botão.
+        antes = pagina.barra.pack_slaves()
+        botao.pack(side=tk.RIGHT, **({"before": antes[0]} if antes else {}))
+        pagina.botao_principal = botao
+        return botao
 
-        self._botao(aba, "Baixar tudo", self._baixar, destaque=True).grid(row=6, column=0, sticky="e", pady=(14, 0))
-        return aba
-
-    def _montar_aba_transcrever(self, abas):
-        aba = ttk.Frame(abas, style="Painel.TFrame", padding=18)
-        aba.columnconfigure(0, weight=1)
-        aba.rowconfigure(4, weight=1)
-        aba.rowconfigure(9, weight=2)
-
-        self._secao(aba, 0, "1. Adicione links do YouTube e/ou arquivos de áudio",
-                    "Cole links e clique em Adicionar, ou escolha vários arquivos de áudio do computador "
-                    "de uma vez (segure Ctrl para selecionar mais de um).")
-        frame_link, self.entry_transcrever = self._campo_de_link(
-            aba, 2, self._adicionar_links_transcrever, texto_botao="Adicionar link")
-        self._botao(frame_link, "Escolher arquivos de áudio...", self._escolher_arquivos) \
-            .grid(row=0, column=3, padx=(8, 0))
-
-        ttk.Frame(aba, style="Painel.TFrame", height=10).grid(row=3, column=0)
-        self.lista_transcrever = ListaDeItens(aba, nome_item="item", altura=6)
-        self.lista_transcrever.grid(row=4, column=0, sticky="nsew")
-        self._listas.append(self.lista_transcrever)
-
-        self._secao(aba, 5, "2. Opções",
-                    "Arquivos de áudio e vídeos sem legenda usam reconhecimento de voz. O Google precisa de "
-                    "internet; o Whisper roda no computador, sem internet, e já pontua o texto.")
-        self.usar_legendas = tk.BooleanVar(value=True)
-        opcoes = ttk.Frame(aba, style="Painel.TFrame")
-        opcoes.grid(row=7, column=0, sticky="w")
-        ttk.Checkbutton(opcoes, text="Usar a legenda do YouTube quando o vídeo tiver (muito mais rápido)",
-                        variable=self.usar_legendas, style="Painel.TCheckbutton").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(opcoes, text="Reconhecimento de voz:", style="Dica.TLabel").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.motor_transcricao = tk.StringVar(value=MOTORES_TRANSCRICAO[MOTOR_GOOGLE])
-        ttk.Combobox(opcoes, textvariable=self.motor_transcricao, values=list(MOTORES_TRANSCRICAO.values()),
-                     state="readonly", width=38).grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(6, 0))
-
-        self._botao(aba, "Transcrever tudo", self._transcrever, destaque=True) \
-            .grid(row=7, column=0, sticky="se")
-
-        cabecalho_resultado = ttk.Frame(aba, style="Painel.TFrame")
-        cabecalho_resultado.grid(row=8, column=0, sticky="ew", pady=(14, 4))
-        ttk.Label(cabecalho_resultado, text="Resultado", style="Secao.TLabel").pack(side=tk.LEFT)
-        ttk.Button(cabecalho_resultado, text="Copiar texto", command=self._copiar_resultado).pack(side=tk.RIGHT)
-        self._botao(cabecalho_resultado, "Resumir texto", self._pedir_resumo).pack(side=tk.RIGHT, padx=(0, 6))
-
-        frame_texto = ttk.Frame(aba, style="Painel.TFrame")
-        frame_texto.grid(row=9, column=0, sticky="nsew")
-        frame_texto.columnconfigure(0, weight=1)
-        frame_texto.rowconfigure(0, weight=1)
-        self.text_resultado = tk.Text(frame_texto, height=7, wrap=tk.WORD, relief=tk.FLAT, font="TkTextFont",
-                                      borderwidth=0, highlightthickness=1, padx=8, pady=6)
-        rolagem = ttk.Scrollbar(frame_texto, orient=tk.VERTICAL, command=self.text_resultado.yview)
-        self.text_resultado.configure(yscrollcommand=rolagem.set)
-        self.text_resultado.grid(row=0, column=0, sticky="nsew")
-        rolagem.grid(row=0, column=1, sticky="ns")
-        self._textos.append(self.text_resultado)
-        return aba
-
-    def _montar_aba_converter(self, abas):
-        aba = ttk.Frame(abas, style="Painel.TFrame", padding=18)
-        aba.columnconfigure(0, weight=1)
-        aba.rowconfigure(5, weight=1)
-
-        self._secao(aba, 0, "1. Escolha o que fazer")
-        ferramentas = ttk.Frame(aba, style="Painel.TFrame")
-        ferramentas.grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.ferramenta = tk.StringVar(value=JUNTAR)
-        self._ferramenta_anterior = JUNTAR
-        for posicao, (chave, rotulo) in enumerate(FERRAMENTAS.items()):
-            ttk.Radiobutton(ferramentas, text=rotulo, value=chave, variable=self.ferramenta,
-                            command=self._ao_trocar_ferramenta, style="Painel.TRadiobutton") \
-                .grid(row=posicao // 4, column=posicao % 4, sticky="w", padx=(0, 28), pady=2)
-
-        self._secao(aba, 2, "2. Adicione os arquivos",
-                    "Escolha um ou vários arquivos (segure Ctrl para selecionar mais de um). "
-                    "Em Juntar e Imagens → PDF, a ordem da lista é a ordem das páginas.")
-        self._botao(aba, "Escolher arquivos...", self._escolher_arquivos_converter) \
-            .grid(row=4, column=0, sticky="w")
-
-        self.lista_converter = ListaDeItens(aba, nome_item="arquivo", altura=7, com_ordenacao=True)
-        self.lista_converter.grid(row=5, column=0, sticky="nsew", pady=(10, 0))
-        self._listas.append(self.lista_converter)
-
-        # Opções que só fazem sentido em "Dividir PDF" (aparecem/somem ao trocar de ferramenta).
-        self.frame_dividir = ttk.Frame(aba, style="Painel.TFrame")
-        self.frame_dividir.grid(row=6, column=0, sticky="w", pady=(10, 0))
-        self.modo_dividir = tk.StringVar(value="cada")
-        ttk.Radiobutton(self.frame_dividir, text="Cada página vira um PDF", value="cada",
-                        variable=self.modo_dividir, style="Painel.TRadiobutton").pack(side=tk.LEFT)
-        ttk.Radiobutton(self.frame_dividir, text="Só as páginas:", value="paginas",
-                        variable=self.modo_dividir, style="Painel.TRadiobutton").pack(side=tk.LEFT, padx=(24, 6))
-        self.entry_paginas = ttk.Entry(self.frame_dividir, width=18)
-        self.entry_paginas.pack(side=tk.LEFT)
-        # Digitar as páginas já escolhe a opção "Só as páginas".
-        self.entry_paginas.bind("<Key>", lambda _e: self.modo_dividir.set("paginas"))
-
-        frame_senha = ttk.Frame(aba, style="Painel.TFrame")
-        self.label_senha_pdf = ttk.Label(frame_senha, text="Senha:", style="Dica.TLabel")
-        self.label_senha_pdf.pack(side=tk.LEFT)
-        self.entry_senha_pdf = ttk.Entry(frame_senha, width=24, show="•")
-        self.entry_senha_pdf.pack(side=tk.LEFT, padx=(8, 0))
-
-        frame_girar = ttk.Frame(aba, style="Painel.TFrame")
-        self.angulo_rotacao = tk.IntVar(value=90)
-        for angulo in ANGULOS_ROTACAO:
-            ttk.Radiobutton(frame_girar, text=f"{angulo}°", value=angulo, variable=self.angulo_rotacao,
-                            style="Painel.TRadiobutton").pack(side=tk.LEFT, padx=(0, 16))
-        ttk.Label(frame_girar, text="Páginas (vazio = todas):", style="Dica.TLabel").pack(side=tk.LEFT, padx=(8, 6))
-        self.entry_paginas_girar = ttk.Entry(frame_girar, width=14)
-        self.entry_paginas_girar.pack(side=tk.LEFT)
-
-        frame_marca = ttk.Frame(aba, style="Painel.TFrame")
-        ttk.Label(frame_marca, text="Texto da marca d'água:", style="Dica.TLabel").pack(side=tk.LEFT)
-        self.entry_marca = ttk.Entry(frame_marca, width=30)
-        self.entry_marca.insert(0, "CONFIDENCIAL")
-        self.entry_marca.pack(side=tk.LEFT, padx=(8, 0))
-
-        # Opções que só aparecem para a ferramenta que as usa.
-        self._frames_pdf = {DIVIDIR: self.frame_dividir, PROTEGER: frame_senha, REMOVER_SENHA: frame_senha,
-                            ROTACIONAR: frame_girar, MARCA_DAGUA: frame_marca}
-        for frame in set(self._frames_pdf.values()):
-            frame.grid(row=6, column=0, sticky="w", pady=(10, 0))
-            frame.grid_remove()
-
-        self._botao(aba, "Converter", self._converter, destaque=True).grid(row=7, column=0, sticky="e", pady=(14, 0))
-        return aba
-
-    def _montar_rodape(self):
-        rodape = ttk.Frame(self.root, padding=(20, 10, 20, 14))
-        rodape.grid(row=2, column=0, sticky="ew")
-        rodape.columnconfigure(0, weight=1)
-
-        self.progresso = ttk.Progressbar(rodape, orient=tk.HORIZONTAL, mode="determinate", maximum=100)
-        self.progresso.grid(row=0, column=0, columnspan=3, sticky="ew")
-        self.label_status = ttk.Label(rodape, text="Pronto.", style="Subtitulo.TLabel")
-        self.label_status.grid(row=1, column=0, sticky="w", pady=(6, 0))
-
-        self.botao_cancelar = ttk.Button(rodape, text="Cancelar", command=self._cancelar, style="Perigo.TButton")
-        # O botão Cancelar só aparece (grid) enquanto há uma operação em andamento.
-        ttk.Button(rodape, text="Abrir pasta dos arquivos", command=self._abrir_pasta_base) \
-            .grid(row=1, column=2, sticky="e", pady=(6, 0))
-        ttk.Label(rodape, text=f"Os arquivos são salvos em: {config.PASTA_BASE}", style="Subtitulo.TLabel") \
-            .grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+    def _rotulo(self, pai, texto, ajuda=None, estilo="Secao.TLabel"):
+        """Rótulo de campo/seção com (i) opcional ao lado. Retorna o frame (posicione com grid/pack)."""
+        frame = ttk.Frame(pai, style="Painel.TFrame")
+        ttk.Label(frame, text=texto, style=estilo).pack(side=tk.LEFT)
+        if ajuda:
+            Info(frame, ajuda).pack(side=tk.LEFT, padx=(6, 0))
+        return frame
 
     def _botao(self, pai, texto, comando, destaque=False):
         botao = ttk.Button(pai, text=texto, command=comando, style="Destaque.TButton" if destaque else "TButton")
         self._botoes_acao.append(botao)
+        if self._pagina_em_construcao is not None:
+            self._pagina_em_construcao.botoes.append(botao)
         return botao
+
+    def _nova_lista(self, pai, nome_item, altura, com_ordenacao=False, ao_mudar=None, vazio=""):
+        """Cria uma ``ListaDeItens`` já registrada para tema e travamento durante operações."""
+        lista = ListaDeItens(pai, nome_item=nome_item, altura=altura, com_ordenacao=com_ordenacao,
+                             ao_mudar=ao_mudar, vazio=vazio)
+        self._listas.append(lista)
+        if self._pagina_em_construcao is not None:
+            self._pagina_em_construcao.listas.append(lista)
+        return lista
+
+    def _caixa_de_texto(self, pai, altura=8, **opcoes):
+        """Área de texto com rolagem, registrada no tema. Retorna (frame, text)."""
+        frame = ttk.Frame(pai, style="Painel.TFrame")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        texto = tk.Text(frame, height=altura, wrap=tk.WORD, relief=tk.FLAT, font="TkTextFont", borderwidth=0,
+                        highlightthickness=1, padx=10, pady=8, **opcoes)
+        rolagem = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=texto.yview)
+        texto.configure(yscrollcommand=rolagem.set)
+        texto.grid(row=0, column=0, sticky="nsew")
+        rolagem.grid(row=0, column=1, sticky="ns")
+        self._textos.append(texto)
+        return frame, texto
+
+    # ----------------------------------------------------------------- rodapé
+
+    def _montar_rodape(self, pai):
+        self.linha_rodape = tk.Frame(pai, height=1)
+        self.linha_rodape.grid(row=1, column=0, sticky="ew")
+        rodape = ttk.Frame(pai, style="Painel.TFrame", padding=(_MARGEM, 10, _MARGEM, 12))
+        rodape.grid(row=2, column=0, sticky="ew")
+        rodape.columnconfigure(0, weight=1)
+        self.label_status = ttk.Label(rodape, text="Pronto.", style="Suave.TLabel")
+        self.label_status.grid(row=0, column=0, sticky="w")
+        geral = ttk.Frame(rodape, style="Painel.TFrame")
+        geral.grid(row=0, column=3, sticky="e", padx=(20, 0))
+        self.botao_tema = ttk.Button(geral, text="Modo escuro", style="Pequeno.TButton", command=self._alternar_tema)
+        self.botao_tema.pack(side=tk.LEFT)
+        self.botao_atualizar = ttk.Button(geral, text="Atualizar", style="Pequeno.TButton",
+                                          command=self._verificar_atualizacao)
+        self.botao_atualizar.pack(side=tk.LEFT, padx=(6, 0))
+        Info(geral, "Atualizar: confere se existe uma versão mais nova do programa no GitHub e, "
+                    "se houver, atualiza.").pack(side=tk.LEFT, padx=(6, 0))
+
+    def _resumir_andamento(self):
+        """Rodapé geral: diz quais ferramentas estão trabalhando (cada uma mostra o detalhe na sua tela)."""
+        if not self._tarefas:
+            self._atualizar_contadores_grupos()
+            self.label_status.configure(text="Pronto.")
+            return
+        self._atualizar_contadores_grupos()
+        nomes = ", ".join(self._rotulos_menu.get(chave, chave) for chave in self._tarefas)
+        self.label_status.configure(text=f"Em andamento: {nomes}")
+
+    def _marcar_menu(self, chave, sufixo=""):
+        """Mostra o andamento ao lado do nome no menu (ex.: "Baixar do YouTube · 45%")."""
+        item = self._itens_menu.get(chave)
+        if item is not None:
+            rotulo = self._rotulos_menu.get(chave, "")
+            item.configure(text=f"{rotulo} · {sufixo}" if sufixo else rotulo)
 
     # -------------------------------------------------------------------- tema
 
@@ -579,35 +558,44 @@ class Aplicacao(AbasFerramentasMixin):
     def _aplicar_tema(self):
         c = PALETAS[self._tema]
         e = self.estilo
-        self.root.configure(bg=c["fundo"])
+        self.root.configure(bg=c["painel"])
 
-        e.configure(".", background=c["fundo"], foreground=c["texto"], bordercolor=c["borda"],
-                    lightcolor=c["borda"], darkcolor=c["borda"], troughcolor=c["fundo"],
-                    fieldbackground=c["campo"], selectbackground=c["selecao"], selectforeground=c["texto"])
-        e.configure("TFrame", background=c["fundo"])
-        e.configure("Painel.TFrame", background=c["painel"])
-        e.configure("TLabel", background=c["fundo"], foreground=c["texto"])
-        e.configure("Titulo.TLabel", background=c["fundo"], font=self.fonte_titulo)
-        e.configure("Subtitulo.TLabel", background=c["fundo"], foreground=c["suave"])
-        e.configure("Secao.TLabel", background=c["painel"], font=self.fonte_secao)
-        e.configure("Dica.TLabel", background=c["painel"], foreground=c["suave"])
+        e.configure(".", background=c["painel"], foreground=c["texto"], bordercolor=c["borda"],
+                    lightcolor=c["borda"], darkcolor=c["borda"], troughcolor=c["lateral"],
+                    fieldbackground=c["campo"], selectbackground=c["selecao"], selectforeground=c["texto"],
+                    focuscolor=c["destaque"])
+        for estilo in ("TFrame", "Painel.TFrame"):
+            e.configure(estilo, background=c["painel"])
+        e.configure("TLabel", background=c["painel"], foreground=c["texto"])
+        e.configure("Titulo.TLabel", font=self.fonte_titulo)
+        e.configure("Secao.TLabel", font=self.fonte_secao)
+        e.configure("Suave.TLabel", foreground=c["suave"])
+        e.configure("Dica.TLabel", foreground=c["suave"])  # usado pela prévia do corte
+        e.configure("Pequeno.TLabel", foreground=c["suave"], font=self.fonte_pequena)
+        e.configure("Link.TLabel", foreground=c["destaque"], font=self.fonte_link)
+        e.configure("Vazio.TLabel", background=c["campo"], foreground=c["suave"])
 
-        e.configure("TButton", padding=(12, 6), background=c["painel"], foreground=c["texto"])
-        e.map("TButton", background=[("disabled", c["fundo"]), ("active", c["selecao"])],
-              foreground=[("disabled", c["suave"])])
-        e.configure("Destaque.TButton", padding=(22, 8), background=c["destaque"], foreground="white",
-                    bordercolor=c["destaque"], font=self.fonte_botao_destaque)
-        e.map("Destaque.TButton", background=[("disabled", c["borda"]), ("active", c["destaque_ativo"])],
-              foreground=[("disabled", c["suave"])])
+        e.configure("TButton", padding=(14, 6), background=c["painel"], foreground=c["texto"], relief="solid")
+        e.map("TButton", background=[("disabled", c["painel"]), ("pressed", c["lateral_selecao"]),
+                                     ("active", c["lateral_hover"])],
+              foreground=[("disabled", c["suave"])], bordercolor=[("focus", c["destaque"])])
+        e.configure("Pequeno.TButton", padding=(10, 3), font=self.fonte_pequena)
+        e.configure("Menu.TButton", padding=(10, 4), background=c["lateral"], font=self.fonte_pequena)
+        e.map("Menu.TButton", background=[("disabled", c["lateral"]), ("active", c["lateral_hover"])])
+        e.configure("Destaque.TButton", padding=(24, 8), background=c["botao"], foreground="white",
+                    bordercolor=c["botao"], font=self.fonte_botao_destaque)
+        e.map("Destaque.TButton", background=[("disabled", c["borda"]), ("pressed", c["botao_ativo"]),
+                                              ("active", c["botao_ativo"])],
+              foreground=[("disabled", c["suave"])], bordercolor=[("disabled", c["borda"])])
         e.configure("Perigo.TButton", background=c["perigo"], foreground="white", bordercolor=c["perigo"])
         e.map("Perigo.TButton", background=[("active", c["perigo_ativo"])])
 
-        e.configure("TEntry", fieldbackground=c["campo"], foreground=c["texto"], insertcolor=c["texto"], padding=5)
+        e.configure("TEntry", fieldbackground=c["campo"], foreground=c["texto"], insertcolor=c["texto"], padding=6)
         e.map("TEntry", bordercolor=[("focus", c["destaque"])],
-              fieldbackground=[("readonly", c["campo"])], foreground=[("readonly", c["texto"])])
+              fieldbackground=[("readonly", c["lateral"])], foreground=[("readonly", c["texto"])])
         for estilo in ("TCombobox", "TSpinbox"):
             e.configure(estilo, fieldbackground=c["campo"], foreground=c["texto"], background=c["painel"],
-                        arrowcolor=c["texto"], insertcolor=c["texto"], padding=4)
+                        arrowcolor=c["texto"], insertcolor=c["texto"], padding=5)
             e.map(estilo, fieldbackground=[("readonly", c["campo"])], foreground=[("readonly", c["texto"])],
                   selectbackground=[("readonly", c["campo"])], selectforeground=[("readonly", c["texto"])],
                   bordercolor=[("focus", c["destaque"])])
@@ -617,19 +605,24 @@ class Aplicacao(AbasFerramentasMixin):
             self.root.option_add(f"*TCombobox*Listbox.{opcao}", cor)
         for estilo in ("Painel.TRadiobutton", "Painel.TCheckbutton"):
             e.configure(estilo, background=c["painel"], foreground=c["texto"], indicatorbackground=c["campo"],
-                        indicatorforeground=c["destaque"])
-            e.map(estilo, background=[("active", c["painel"])], indicatorbackground=[("selected", c["campo"])])
+                        indicatorforeground=c["destaque"], focuscolor=c["painel"])
+            e.map(estilo, background=[("active", c["painel"])], indicatorbackground=[("selected", c["campo"])],
+                  foreground=[("focus", c["destaque"])])
+        e.configure("Horizontal.TProgressbar", background=c["destaque"], troughcolor=c["lateral"],
+                    bordercolor=c["lateral"], lightcolor=c["destaque"], darkcolor=c["destaque"], thickness=6)
+        e.configure("Vertical.TScrollbar", background=c["lateral"], troughcolor=c["painel"], arrowcolor=c["suave"],
+                    bordercolor=c["painel"])
 
-        e.configure("TNotebook", background=c["fundo"], borderwidth=0, tabmargins=(0, 0, 0, 0))
-        e.configure("TNotebook.Tab", padding=(16, 8), background=c["fundo"], foreground=c["suave"],
-                    font=self.fonte_secao)
-        e.map("TNotebook.Tab", background=[("selected", c["painel"])], foreground=[("selected", c["texto"])],
-              expand=[("selected", (0, 0, 0, 0))])
-        e.configure("Horizontal.TProgressbar", background=c["destaque"], troughcolor=c["borda"],
-                    bordercolor=c["borda"], thickness=10)
-        e.configure("Vertical.TScrollbar", background=c["painel"], troughcolor=c["fundo"], arrowcolor=c["suave"])
-
-        # Widgets tk "clássicos" (Listbox/Text) não seguem o ttk.Style: cores aplicadas direto.
+        # Widgets tk "clássicos" não seguem o ttk.Style: cores aplicadas direto.
+        for widget in self._widgets_menu + [self.menu_canvas]:
+            widget.configure(bg=c["lateral"])
+        self.label_marca.configure(fg=c["texto"])
+        for grupo in self._grupos:
+            self._pintar_grupo(grupo)
+        for chave in self._itens_menu:
+            self._pintar_item(chave)
+        self.divisoria.configure(bg=c["borda"])
+        self.linha_rodape.configure(bg=c["borda"])
         for lista in self._listas:
             lista.listbox.configure(bg=c["campo"], fg=c["texto"], selectbackground=c["selecao"],
                                     selectforeground=c["texto"], highlightbackground=c["borda"],
@@ -638,9 +631,9 @@ class Aplicacao(AbasFerramentasMixin):
             texto.configure(bg=c["campo"], fg=c["texto"], insertbackground=c["texto"],
                             highlightbackground=c["borda"], highlightcolor=c["destaque"],
                             selectbackground=c["selecao"], selectforeground=c["texto"])
-
-        for widget in getattr(self, "_com_tema_proprio", []):  # widgets com desenho próprio (Canvas)
+        for widget in self._com_tema_proprio:  # widgets com desenho próprio (Canvas)
             widget.aplicar_tema(c)
+        Info.recolorir_todos(c)
         self.botao_tema.configure(text="Modo escuro" if self._tema == "claro" else "Modo claro")
 
     # ---------------------------------------------------- comunicação threads
@@ -665,38 +658,77 @@ class Aplicacao(AbasFerramentasMixin):
         finally:
             self.root.after(INTERVALO_FILA_MS, self._processar_fila_ui)
 
-    def _mostrar_progresso(self, percentual, texto):
-        self.progresso["value"] = percentual
-        self.label_status.configure(text=f"{texto}{percentual:.0f}%")
+    def _mostrar_progresso(self, percentual, texto, chave):
+        """Atualiza a barra e o texto de andamento da tela ``chave`` (e o percentual no menu)."""
+        if chave not in self._tarefas:
+            return  # chegou depois de a tarefa terminar
+        pagina = self._paginas[chave]
+        pagina.progresso["value"] = percentual
+        pagina.status.configure(text=f"{texto}{percentual:.0f}%")
+        self._marcar_menu(chave, f"{percentual:.0f}%")
 
-    def _iniciar_tarefa(self, tarefa, alvo):
-        """Trava os botões, mostra o Cancelar e roda ``alvo`` numa thread de fundo."""
-        if self._tarefa_atual is not None:
-            messagebox.showwarning("Aguarde", "Já existe uma operação em andamento.")
+    @staticmethod
+    def _travar(pagina, travar):
+        for botao in pagina.botoes + [b for lista in pagina.listas for b in lista.botoes]:
+            botao.state(["disabled" if travar else "!disabled"])
+        for lista in pagina.listas:
+            lista.bloqueada = travar  # também vale para Enter no campo, Delete e arrastar
+
+    def _iniciar_tarefa(self, tarefa, alvo, chave=None, indeterminado=False):
+        """Roda ``alvo`` numa thread, travando só a tela da ferramenta (as outras seguem livres).
+
+        Args:
+            tarefa: objeto com ``cancelar()``.
+            alvo (Callable[[], None]): o trabalho (roda fora da thread principal).
+            chave (str | None): tela dona da tarefa; padrão = a tela visível (de onde veio o clique).
+            indeterminado (bool): barra "vai e vem" (quando não há como medir o progresso).
+        """
+        chave = chave or self._pagina_atual
+        if chave in self._tarefas:
+            messagebox.showwarning("Aguarde", "Esta ferramenta ainda está trabalhando. "
+                                              "Espere terminar ou clique em Cancelar.")
             return
-        self._tarefa_atual = tarefa
-        for botao in self._botoes_acao + [b for lista in self._listas for b in lista.botoes]:
-            botao.state(["disabled"])
-        for lista in self._listas:
-            lista.bloqueada = True  # também vale para Enter no campo e Delete na lista
-        self.botao_cancelar.grid(row=1, column=1, sticky="e", padx=8, pady=(6, 0))
-        self._thread_atual = threading.Thread(target=alvo, daemon=True)
-        self._thread_atual.start()
+        pagina = self._paginas[chave]
+        self._travar(pagina, True)
+        pagina.area_pasta.pack_forget()
+        pagina.area_trabalho.pack(side=tk.LEFT, fill=tk.X, expand=True, before=pagina.barra.pack_slaves()[0])
+        pagina.progresso.configure(mode="indeterminate" if indeterminado else "determinate", value=0)
+        pagina.status.configure(text="Começando...")
+        if indeterminado:
+            pagina.progresso.start(12)
+        self._marcar_menu(chave, "…")
 
-    def _finalizar_tarefa(self):
-        self._tarefa_atual = None
-        for botao in self._botoes_acao + [b for lista in self._listas for b in lista.botoes]:
-            botao.state(["!disabled"])
-        for lista in self._listas:
-            lista.bloqueada = False
-        self.botao_cancelar.grid_remove()
-        self.progresso["value"] = 0
-        self.label_status.configure(text="Pronto.")
+        def rodar():
+            try:
+                alvo()
+            except Exception as erro:  # noqa: BLE001 - erro que a ferramenta não tratou: avisa, não some
+                traceback.print_exc()
+                self._na_ui(messagebox.showerror, "Erro inesperado",
+                            f"A operação parou por um erro inesperado:\n\n{mensagem_de_erro_amigavel(erro)}")
+            finally:  # aconteça o que acontecer, a tela é destravada
+                self._na_ui(self._finalizar_tarefa, chave)
 
-    def _cancelar(self):
-        if self._tarefa_atual is not None:
-            self._tarefa_atual.cancelar()
-            self.label_status.configure(text="Cancelando...")
+        thread = threading.Thread(target=rodar, daemon=True)
+        self._tarefas[chave] = (tarefa, thread)
+        self._resumir_andamento()
+        thread.start()
+
+    def _finalizar_tarefa(self, chave=None):
+        """Destrava a tela ``chave`` (ou todas, com None) e volta o rodapé dela ao normal."""
+        for nome in ([chave] if chave else list(self._tarefas)):
+            self._tarefas.pop(nome, None)
+            pagina = self._paginas[nome]
+            pagina.progresso.stop()
+            pagina.area_trabalho.pack_forget()
+            pagina.area_pasta.pack(side=tk.LEFT, fill=tk.X, expand=True, before=pagina.barra.pack_slaves()[0])
+            self._travar(pagina, False)
+            self._marcar_menu(nome)
+        self._resumir_andamento()
+
+    def _cancelar(self, chave):
+        if chave in self._tarefas:
+            self._tarefas[chave][0].cancelar()
+            self._paginas[chave].status.configure(text="Cancelando...")
 
     # ------------------------------------------------------------- atualização
 
@@ -722,8 +754,8 @@ class Aplicacao(AbasFerramentasMixin):
     def _verificar_atualizacao(self):
         if self._atualizacao_em_andamento or self._aguardando_reinicio:
             return
-        if self._tarefa_atual is not None:
-            messagebox.showwarning("Aguarde", "Já existe uma operação em andamento.")
+        if self._tarefas:
+            messagebox.showwarning("Aguarde", "Espere as operações em andamento terminarem para atualizar.")
             return
         self._preparar_atualizacao("Verificando atualizações...")
         threading.Thread(target=self._trabalho_verificar_atualizacao, daemon=True).start()
@@ -804,19 +836,27 @@ class Aplicacao(AbasFerramentasMixin):
                 return
             self.root.destroy()
             return
-        # Guarda referências antes do diálogo: a tarefa pode terminar enquanto ele está aberto.
-        tarefa, thread = self._tarefa_atual, self._thread_atual
-        if tarefa is not None:
-            if not messagebox.askokcancel("Sair", "Há uma operação em andamento. Deseja cancelar e sair?"):
+        # Guarda referências antes do diálogo: as tarefas podem terminar enquanto ele está aberto.
+        tarefas = list(getattr(self, "_tarefas", {}).values())
+        if tarefas:
+            if not messagebox.askokcancel("Sair", f"Há {len(tarefas)} operação(ões) em andamento. "
+                                                  "Deseja cancelar e sair?"):
                 return
-            tarefa.cancelar()
-            if thread is not None:
-                # Dá tempo para o download cancelado apagar o arquivo incompleto.
-                thread.join(timeout=3)
+            for tarefa, _ in tarefas:
+                tarefa.cancelar()
+            # Dá tempo (3 s no total) para os downloads cancelados apagarem os arquivos incompletos.
+            import time
+            limite = time.monotonic() + 3
+            for _, thread in tarefas:
+                thread.join(timeout=max(0, limite - time.monotonic()))
         self.root.destroy()
 
-    def _progresso_em_lote(self, prefixo_etapa=""):
-        """Cria callbacks (ao_iniciar_item, ao_status, ao_progredir) que mostram o progresso geral do lote."""
+    def _progresso_em_lote(self, prefixo_etapa="", chave=None):
+        """Cria callbacks (ao_iniciar_item, ao_status, ao_progredir) que mostram o progresso do lote.
+
+        Chamado no clique (thread principal): ``chave`` padrão = a tela visível, dona da tarefa.
+        """
+        chave = chave or self._pagina_atual
         estado = {"indice": 1, "total": 1, "etapa": prefixo_etapa}
 
         def ao_iniciar_item(indice, total, _item):
@@ -828,11 +868,12 @@ class Aplicacao(AbasFerramentasMixin):
         def ao_progredir(percentual_item):
             geral = ((estado["indice"] - 1) + percentual_item / 100) / estado["total"] * 100
             texto = f"Item {estado['indice']} de {estado['total']}  ·  {estado['etapa']}"
-            self._na_ui(self._mostrar_progresso, geral, texto)
+            self._na_ui(self._mostrar_progresso, geral, texto, chave)
 
         return ao_iniciar_item, ao_status, ao_progredir
 
     # ------------------------------------------------------- adicionar itens
+
 
     def _colar_e_adicionar(self, entry, ao_adicionar):
         try:
@@ -858,331 +899,113 @@ class Aplicacao(AbasFerramentasMixin):
         entry.delete(0, tk.END)
         return [u for u in urls if e_url_youtube_valida(u)]
 
-    def _adicionar_links_baixar(self):
-        if self._tarefa_atual is not None:
-            return
-        for url in self._ler_links(self.entry_baixar):
-            self.lista_baixar.adicionar(url, url)
 
-    def _adicionar_links_transcrever(self):
-        if self._tarefa_atual is not None:
-            return
-        for url in self._ler_links(self.entry_transcrever):
-            item = ItemTranscricao(TIPO_LINK, url)
-            self.lista_transcrever.adicionar(item, item.rotulo)
+    # ---------------------------------------------- ajudas comuns às telas
 
-    def _escolher_arquivos(self):
+    def _escolher_para_lista(self, lista, titulo, tipo, extensoes):
+        """Abre o diálogo de arquivos e adiciona à lista só os compatíveis (avisando os ignorados)."""
         arquivos = filedialog.askopenfilenames(
-            title="Escolha um ou mais arquivos de áudio",
-            filetypes=[("Arquivos de áudio", " ".join(config.EXTENSOES_AUDIO)), ("Todos os arquivos", "*.*")],
-        )
-        for caminho in arquivos:
-            item = ItemTranscricao(TIPO_ARQUIVO, caminho)
-            self.lista_transcrever.adicionar(item, item.rotulo)
+            title=titulo, filetypes=[(tipo, " ".join(extensoes)), ("Todos os arquivos", "*.*")])
+        self._adicionar_arquivos(lista, arquivos, extensoes)
 
-    # --------------------------------------------------------------- download
+    def _adicionar_arquivos(self, lista, caminhos, extensoes, criar_item=None):
+        """Põe na lista os arquivos aceitos pela ferramenta (pastas viram os arquivos de dentro).
 
-    def _baixar(self):
-        urls = self.lista_baixar.valores
-        if not urls:
-            messagebox.showwarning("Lista vazia", "Adicione pelo menos um link à lista antes de baixar.")
-            return
-
-        tipo = self.formato.get()  # lido aqui: variáveis Tk só na thread principal
-        pasta = config.PASTA_VIDEOS if tipo == TIPO_VIDEO else config.PASTA_AUDIOS
-        downloader = Downloader()
-        ao_iniciar_item, _, ao_progredir = self._progresso_em_lote("Baixando: ")
-
-        def trabalho():
-            try:
-                baixados, falhas = downloader.baixar_varios(urls, tipo, pasta, ao_progredir, ao_iniciar_item)
-                self._na_ui(self._concluir_download, baixados, falhas, pasta)
-            except DownloadCancelado as cancelamento:
-                # O que já tinha sido salvo antes do cancelamento sai da lista.
-                self._na_ui(self.lista_baixar.remover_valores, [url for url, _ in cancelamento.baixados])
-                salvos = len(cancelamento.baixados)
-                extra = f"\n\n{salvos} arquivo(s) já tinham sido salvos em:\n{pasta}" if salvos else ""
-                self._na_ui(messagebox.showinfo, "Cancelado", f"O download foi cancelado.{extra}")
-            finally:
-                self._na_ui(self._finalizar_tarefa)
-
-        self._iniciar_tarefa(downloader, trabalho)
-
-    def _concluir_download(self, baixados, falhas, pasta):
-        # Tira da lista o que deu certo; o que falhou fica para tentar de novo.
-        self.lista_baixar.remover_valores([url for url, _ in baixados])
-
-        linhas = []
-        if baixados:
-            linhas.append(f"{len(baixados)} arquivo(s) salvo(s) em:\n{pasta}\n")
-            linhas += [f"  • {os.path.basename(arquivo)}" for _, arquivo in baixados[:15]]
-            if len(baixados) > 15:
-                linhas.append(f"  ... e mais {len(baixados) - 15}")
-        if falhas:
-            linhas.append(f"\n{len(falhas)} falha(s) (continuam na lista para tentar de novo):")
-            linhas += [f"  • {url}: {msg}" for url, msg in falhas[:10]]
-
-        if falhas and not baixados:
-            messagebox.showerror("Não foi possível baixar", "\n".join(linhas))
-            return
-        (messagebox.showwarning if falhas else messagebox.showinfo)("Download concluído", "\n".join(linhas))
-        abrir_pasta(pasta)
-
-    # ------------------------------------------------------------- transcrição
-
-    def _transcrever(self):
-        itens = self.lista_transcrever.valores
-        if not itens:
-            messagebox.showwarning("Lista vazia",
-                                   "Adicione pelo menos um link ou arquivo de áudio à lista antes de transcrever.")
-            return
-
-        usar_legendas = self.usar_legendas.get()  # lido aqui: variáveis Tk só na thread principal
-        motor = self._motor_escolhido()
-        if motor != MOTOR_GOOGLE and not whisper_instalado():
-            messagebox.showwarning(
-                "Whisper não instalado",
-                "A transcrição offline precisa do pacote faster-whisper, que é opcional.\n\n"
-                "Instale com:\n    pip install faster-whisper\n\n"
-                "(ou: pip install -r requirements-opcional.txt). Na primeira transcrição o modelo "
-                "é baixado da internet; depois funciona offline.")
-            return
-        lote = TranscritorEmLote(config.PASTA_TRANSCRICOES, motor=motor)
-        ao_iniciar_item, ao_status, ao_progredir = self._progresso_em_lote()
-
-        def trabalho():
-            try:
-                sucessos, falhas = lote.transcrever(itens, usar_legendas, ao_progredir, ao_status, ao_iniciar_item)
-                self._na_ui(self._concluir_transcricao, sucessos, falhas)
-            except TranscricaoCancelada:
-                self._na_ui(messagebox.showinfo, "Cancelado", "A transcrição foi cancelada.")
-            finally:
-                self._na_ui(self._finalizar_tarefa)
-
-        self.text_resultado.delete("1.0", tk.END)
-        self._iniciar_tarefa(lote, trabalho)
-
-    def _motor_escolhido(self):
-        """Chave do motor de transcrição a partir do texto mostrado no Combobox."""
-        rotulo = self.motor_transcricao.get()
-        return next((chave for chave, texto in MOTORES_TRANSCRICAO.items() if texto == rotulo), MOTOR_GOOGLE)
-
-    # ------------------------------------------------------------------ resumo
-
-    def _pedir_resumo(self):
-        """Abre a janelinha de escolha do modo de resumo (local ou Claude)."""
-        texto = self.text_resultado.get("1.0", tk.END).strip()
-        if not texto:
-            messagebox.showwarning("Nada para resumir", "Transcreva algo (ou cole um texto no Resultado) antes de resumir.")
-            return
-        if self._tarefa_atual is not None:
-            messagebox.showwarning("Aguarde", "Já existe uma operação em andamento.")
-            return
-        c = PALETAS[self._tema]
-        janela = tk.Toplevel(self.root)
-        janela.title("Resumir texto")
-        janela.configure(bg=c["painel"])
-        janela.transient(self.root)
-        janela.resizable(False, False)
-        corpo = ttk.Frame(janela, style="Painel.TFrame", padding=18)
-        corpo.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(corpo, text="Como resumir?", style="Secao.TLabel").pack(anchor="w")
-        modo = tk.StringVar(value=MODO_CLAUDE if chave_do_ambiente() else MODO_LOCAL)
-        for chave, rotulo in MODOS_RESUMO.items():
-            ttk.Radiobutton(corpo, text=rotulo, value=chave, variable=modo,
-                            style="Painel.TRadiobutton").pack(anchor="w", pady=(6, 0))
-        ttk.Label(corpo, text="Chave de API da Anthropic (só no modo Claude; não é salva):",
-                  style="Dica.TLabel").pack(anchor="w", pady=(12, 2))
-        entry_chave = ttk.Entry(corpo, width=48, show="•")
-        entry_chave.insert(0, chave_do_ambiente())
-        entry_chave.pack(anchor="w")
-        entry_chave.bind("<Key>", lambda _e: modo.set(MODO_CLAUDE))
-
-        def confirmar():
-            escolhido, chave = modo.get(), entry_chave.get().strip()
-            if escolhido == MODO_CLAUDE and not chave:
-                messagebox.showwarning("Chave de API", "Informe a sua chave de API da Anthropic.", parent=janela)
-                return
-            janela.destroy()
-            self._resumir(texto, escolhido, chave)
-
-        botoes = ttk.Frame(corpo, style="Painel.TFrame")
-        botoes.pack(fill=tk.X, pady=(16, 0))
-        ttk.Button(botoes, text="Resumir", style="Destaque.TButton", command=confirmar).pack(side=tk.RIGHT)
-        ttk.Button(botoes, text="Cancelar", command=janela.destroy).pack(side=tk.RIGHT, padx=(0, 8))
-        try:
-            janela.grab_set()  # modal: impede clicar na janela principal enquanto escolhe
-        except tk.TclError:
-            pass  # alguns gerenciadores de janela recusam o grab antes de a janela aparecer
-
-    def _resumir(self, texto, modo, chave):
-        resumidor = Resumidor(modo, chave)
-        self.label_status.configure(text="Resumindo o texto...")
-        self.progresso.configure(mode="indeterminate")
-        self.progresso.start(12)
-
-        def trabalho():
-            try:
-                resumo = resumidor.resumir(texto)
-                self._na_ui(self._concluir_resumo, resumo)
-            except ResumoCancelado:
-                self._na_ui(messagebox.showinfo, "Cancelado", "O resumo foi cancelado.")
-            except ErroResumo as erro:
-                self._na_ui(messagebox.showerror, "Não foi possível resumir", str(erro))
-            except Exception as erro:  # noqa: BLE001 - nunca terminar em silêncio para o usuário
-                traceback.print_exc()
-                self._na_ui(messagebox.showerror, "Erro inesperado", mensagem_de_erro_amigavel(erro))
-            finally:
-                self._na_ui(self._parar_progresso_indeterminado)
-                self._na_ui(self._finalizar_tarefa)
-
-        self._iniciar_tarefa(resumidor, trabalho)
-
-    def _parar_progresso_indeterminado(self):
-        self.progresso.stop()
-        self.progresso.configure(mode="determinate")
-
-    def _concluir_resumo(self, resumo):
-        self.text_resultado.insert(tk.END, f"===== Resumo =====\n{resumo}\n\n")
-        self.text_resultado.see(tk.END)
-        pasta = garantir_pasta(config.PASTA_TRANSCRICOES)
-        destino = caminho_sem_conflito(pasta, f"Resumo_{datetime.now():%Y-%m-%d_%H-%M-%S}.txt")
-        try:
-            with open(destino, "w", encoding="utf-8") as arquivo:
-                arquivo.write(resumo)
-        except OSError as erro:
-            messagebox.showwarning("Resumo pronto", "O resumo foi adicionado ao Resultado, mas não deu para "
-                                   f"salvar o arquivo:\n\n{mensagem_de_erro_amigavel(erro)}")
-            return
-        messagebox.showinfo("Resumo pronto", f"O resumo foi adicionado ao Resultado e salvo em:\n{destino}")
-
-    def _concluir_transcricao(self, sucessos, falhas):
-        self.lista_transcrever.remover_valores([sucesso.item for sucesso in sucessos])
-
-        for sucesso in sucessos:
-            r = sucesso.resultado
-            self.text_resultado.insert(tk.END, f"===== {r.titulo} =====\n{r.texto}\n\n")
-
-        linhas = []
-        if sucessos:
-            linhas.append(f"{len(sucessos)} transcrição(ões) salva(s) em:\n{config.PASTA_TRANSCRICOES}\n")
-            for sucesso in sucessos[:15]:
-                r = sucesso.resultado
-                extra = f"; {r.nao_entendidos} trecho(s) não entendido(s)" if r.nao_entendidos else ""
-                linhas.append(f"  • {os.path.basename(sucesso.arquivo_txt)}  ({r.detalhe or r.origem}{extra})")
-            if any(s.resultado.origem == ORIGEM_LEGENDA and "autom" in s.resultado.detalhe.lower()
-                   for s in sucessos):
-                linhas.append("\nLegendas automáticas do YouTube costumam vir sem pontuação.")
-        if falhas:
-            linhas.append(f"\n{len(falhas)} falha(s) (continuam na lista para tentar de novo):")
-            linhas += [f"  • {item.rotulo}: {msg}" for item, msg in falhas[:10]]
-
-        if falhas and not sucessos:
-            messagebox.showerror("Não foi possível transcrever", "\n".join(linhas))
-            return
-        (messagebox.showwarning if falhas else messagebox.showinfo)("Transcrição concluída", "\n".join(linhas))
-        abrir_pasta(config.PASTA_TRANSCRICOES)
-
-    # --------------------------------------------------------------- conversão
-
-    def _ao_trocar_ferramenta(self):
-        nova, anterior = self.ferramenta.get(), self._ferramenta_anterior
-        if nova == anterior:
-            return
-        if self._tarefa_atual is not None:  # a ferramenta em uso já foi lida; não muda no meio
-            self.ferramenta.set(anterior)
-            return
-        incompativeis = [c for c in self.lista_converter.valores if not arquivo_compativel(nova, c)]
-        if incompativeis:
-            if not messagebox.askokcancel("Trocar de ferramenta", "Trocar de ferramenta vai limpar a lista. Continuar?"):
-                self.ferramenta.set(anterior)
-                return
-            self.lista_converter.limpar()
-        self._ferramenta_anterior = nova
-        for frame in set(self._frames_pdf.values()):
-            frame.grid_remove()
-        if nova in self._frames_pdf:
-            self._frames_pdf[nova].grid()
-        self.label_senha_pdf.configure(text="Senha atual do PDF:" if nova == REMOVER_SENHA else "Nova senha:")
-
-    def _escolher_arquivos_converter(self):
-        ferramenta = self.ferramenta.get()
-        tipo = "Imagens" if ferramenta == IMAGENS_PDF else "Arquivos PDF"
-        arquivos = filedialog.askopenfilenames(
-            title="Escolha um ou mais arquivos",
-            filetypes=[(tipo, " ".join(extensoes_da_ferramenta(ferramenta))), ("Todos os arquivos", "*.*")],
-        )
-        ignorados = []
-        for caminho in arquivos:
-            if arquivo_compativel(ferramenta, caminho):
-                self.lista_converter.adicionar(caminho, os.path.basename(caminho))
-            else:
-                ignorados.append(os.path.basename(caminho))
+        Args:
+            lista (ListaDeItens): lista de destino.
+            caminhos (Iterable[str]): arquivos e/ou pastas (escolhidos ou soltos na tela).
+            extensoes (Iterable[str]): extensões aceitas (ex.: "*.pdf").
+            criar_item (Callable[[str], tuple[object, str]] | None): transforma o caminho em
+                (valor, rótulo) da lista; padrão = (caminho, nome do arquivo).
+        """
+        if lista.bloqueada:
+            return  # a ferramenta desta lista está trabalhando
+        criar_item = criar_item or (lambda c: (c, os.path.basename(c)))
+        aceitos, ignorados = arrastar.filtrar_por_extensao(arrastar.expandir_pastas(caminhos), extensoes)
+        for caminho in aceitos:
+            lista.adicionar(*criar_item(caminho))
         if ignorados:
             messagebox.showwarning("Arquivos ignorados",
                                    "Estes arquivos não servem para esta ferramenta e foram ignorados:\n\n"
-                                   + "\n".join(ignorados[:10]))
+                                   + "\n".join(os.path.basename(c) for c in ignorados[:10])
+                                   + ("\n..." if len(ignorados) > 10 else ""))
 
-    def _converter(self):
-        # Tudo que vem de variáveis Tk é lido aqui, na thread principal.
-        ferramenta = self.ferramenta.get()
-        arquivos = self.lista_converter.valores
-        if not arquivos:
-            messagebox.showwarning("Lista vazia", "Adicione pelo menos um arquivo à lista.")
-            return
-        if ferramenta == JUNTAR and len(arquivos) < 2:
-            messagebox.showwarning("Poucos arquivos", "Escolha pelo menos 2 PDFs para juntar.")
-            return
-        intervalo = ""
-        if ferramenta == DIVIDIR and self.modo_dividir.get() == "paginas":
-            intervalo = self.entry_paginas.get()
-        elif ferramenta == ROTACIONAR:
-            intervalo = self.entry_paginas_girar.get()
-        if intervalo.strip() or (ferramenta == DIVIDIR and self.modo_dividir.get() == "paginas"):
-            try:
-                interpretar_intervalo(intervalo)
-            except IntervaloInvalido:
-                messagebox.showwarning("Páginas inválidas", "Digite as páginas assim: 1-3, 5")
-                return
-        senha, angulo, texto_marca = self.entry_senha_pdf.get(), self.angulo_rotacao.get(), self.entry_marca.get()
-        if ferramenta in (PROTEGER, REMOVER_SENHA) and not senha.strip():
-            messagebox.showwarning("Senha", "Digite a senha.")
-            return
-        if ferramenta == MARCA_DAGUA and not texto_marca.strip():
-            messagebox.showwarning("Marca d'água", "Digite o texto da marca d'água.")
+    def _permitir_soltar(self, alvos, ao_soltar, destaque=None, textos=False, com_original=False):
+        """Deixa arrastar arquivos (e textos/links, se ``textos``) para os widgets ``alvos``.
+
+        Args:
+            alvos (Iterable[tk.Widget]): onde se pode soltar.
+            ao_soltar (Callable): recebe os itens soltos (veja ``arrastar.aceitar_soltura``).
+            destaque (tk.Widget | None): widget com borda que acende enquanto algo é arrastado sobre ele.
+            textos (bool): também aceita texto.
+            com_original (bool): passa também o conteúdo original solto.
+        """
+        if not self._arrastar:
             return
 
-        conversor = ConversorEmLote(config.PASTA_CONVERTIDOS)
-        ao_iniciar_item, _, ao_progredir = self._progresso_em_lote("Convertendo: ")
+        def acender(ligado):
+            if destaque is not None:
+                c = PALETAS[self._tema]
+                destaque.configure(highlightthickness=2 if ligado else 1,
+                                   highlightbackground=c["destaque"] if ligado else c["borda"])
+
+        arrastar.aceitar_soltura(alvos, ao_soltar, lambda: acender(True), lambda: acender(False),
+                                 textos=textos, com_original=com_original)
+
+    def _soltar_na_lista(self, lista, extensoes, criar_item=None):
+        """Lista que aceita arquivos arrastados. ``extensoes`` pode ser função (muda com a ferramenta)."""
+        ler = extensoes if callable(extensoes) else (lambda: extensoes)
+        self._permitir_soltar(
+            [lista.listbox, lista.label_vazio],
+            lambda itens: self._adicionar_arquivos(lista, arrastar.separar_links(itens)[1], ler(), criar_item),
+            destaque=lista.listbox)
+        self._avisar_que_pode_arrastar(lista, "os arquivos")
+
+    def _avisar_que_pode_arrastar(self, lista, o_que):
+        if self._arrastar:
+            texto = lista.label_vazio.cget("text")
+            lista.label_vazio.configure(text=f"{texto}\nVocê também pode arrastar {o_que} para cá.")
+
+    def _soltar_links(self, entry, itens, adicionar):
+        """Põe os links soltos no campo e adiciona (a validação é a mesma do botão Adicionar)."""
+        entry.delete(0, tk.END)
+        entry.insert(0, " ".join(itens))
+        adicionar()
+
+    def _rodar_lote(self, processador, lista, pasta, operacao, verbo):
+        """Roda ``operacao(ao_progredir, ao_iniciar_item)`` numa thread e mostra o resultado no fim.
+
+        Args:
+            processador: tarefa cancelável (``ProcessadorEmLote`` ou ``ConversorEmLote``).
+            lista (ListaDeItens): lista de origem (os itens concluídos saem dela).
+            pasta (str): pasta de saída (aberta no fim).
+            operacao (Callable): chama o método do processador com os callbacks.
+            verbo (str): usado no progresso (ex.: "Convertendo").
+        """
+        ao_iniciar_item, _, ao_progredir = self._progresso_em_lote(f"{verbo}: ")
 
         def trabalho():
             try:
-                sucessos, falhas = conversor.converter(ferramenta, arquivos, intervalo, ao_progredir, ao_iniciar_item,
-                                                       senha=senha, angulo=angulo, texto_marca=texto_marca)
-                self._na_ui(self._concluir_conversao, sucessos, falhas)
+                sucessos, falhas = operacao(ao_progredir, ao_iniciar_item)
+                self._na_ui(self._concluir_lote, lista, pasta, sucessos, falhas)
             except ConversaoCancelada as cancelamento:
-                # O que já tinha sido salvo antes do cancelamento sai da lista (como na aba Baixar).
-                origens = [origem for s in cancelamento.concluidos for origem in s.origens]
-                self._na_ui(self.lista_converter.remover_valores, origens)
+                self._na_ui(lista.remover_valores, [o for s in cancelamento.concluidos for o in s.origens])
                 salvos = len(cancelamento.concluidos)
-                extra = f"\n\n{salvos} arquivo(s) já tinham sido convertidos e salvos em:\n{config.PASTA_CONVERTIDOS}" if salvos else ""
-                self._na_ui(messagebox.showinfo, "Cancelado", f"A conversão foi cancelada.{extra}")
+                extra = f"\n\n{salvos} arquivo(s) já tinham sido salvos em:\n{pasta}" if salvos else ""
+                self._na_ui(messagebox.showinfo, "Cancelado", f"A operação foi cancelada.{extra}")
             except Exception as erro:  # noqa: BLE001 - nunca terminar em silêncio para o usuário
                 traceback.print_exc()
                 self._na_ui(messagebox.showerror, "Erro inesperado",
-                            f"A conversão parou por um erro inesperado:\n\n{mensagem_de_erro_amigavel(erro)}")
-            finally:
-                self._na_ui(self._finalizar_tarefa)
+                            f"A operação parou por um erro inesperado:\n\n{mensagem_de_erro_amigavel(erro)}")
 
-        self._iniciar_tarefa(conversor, trabalho)
+        self._iniciar_tarefa(processador, trabalho)
 
-    def _concluir_conversao(self, sucessos, falhas):
-        # Tira da lista o que deu certo; o que falhou fica para tentar de novo.
-        self.lista_converter.remover_valores([origem for s in sucessos for origem in s.origens])
-
+    def _concluir_lote(self, lista, pasta, sucessos, falhas):
+        """Tira da lista o que deu certo e mostra o resumo (o que falhou fica para tentar de novo)."""
+        lista.remover_valores([origem for s in sucessos for origem in s.origens])
         linhas = []
         if sucessos:
-            linhas.append(f"{len(sucessos)} conversão(ões) concluída(s). Arquivos em:\n{config.PASTA_CONVERTIDOS}\n")
+            linhas.append(f"{len(sucessos)} concluído(s). Resultados em:\n{pasta}\n")
             for sucesso in sucessos[:15]:
                 nomes = [os.path.basename(s) for s in sucesso.saidas] or [os.path.basename(sucesso.origens[0])]
                 nome = nomes[0] if len(nomes) == 1 else f"{nomes[0]} ... ({len(nomes)} arquivos)"
@@ -1193,25 +1016,13 @@ class Aplicacao(AbasFerramentasMixin):
         if falhas:
             linhas.append(f"\n{len(falhas)} falha(s) (continuam na lista para tentar de novo):")
             linhas += [f"  • {os.path.basename(arquivo) if arquivo else 'Operação'}: {msg}" for arquivo, msg in falhas[:10]]
-
         if falhas and not sucessos:
-            messagebox.showerror("Não foi possível converter", "\n".join(linhas))
+            messagebox.showerror("Não foi possível concluir", "\n".join(linhas))
             return
         tem_aviso = falhas or any(s.aviso for s in sucessos)
-        (messagebox.showwarning if tem_aviso else messagebox.showinfo)("Conversão concluída", "\n".join(linhas))
+        (messagebox.showwarning if tem_aviso else messagebox.showinfo)("Concluído", "\n".join(linhas))
         if any(s.saidas for s in sucessos):
-            abrir_pasta(config.PASTA_CONVERTIDOS)
-
-    def _copiar_resultado(self):
-        texto = self.text_resultado.get("1.0", tk.END).strip()
-        if not texto:
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(texto)
-        self.label_status.configure(text="Texto copiado para a área de transferência.")
-
-    def _abrir_pasta_base(self):
-        abrir_pasta(garantir_pasta(config.PASTA_BASE))
+            abrir_pasta(pasta)
 
 
 def main():

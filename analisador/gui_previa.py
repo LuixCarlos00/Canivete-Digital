@@ -23,7 +23,7 @@ from .ferramentas_midia import (
 )
 from .utils import mensagem_de_erro_amigavel
 
-LARGURA_QUADRO = 160  # px de cada miniatura (início e fim)
+LARGURA_QUADRO = 150  # px de cada miniatura (início e fim)
 ALTURA_LINHA = 44
 MARGEM_LINHA = 12  # espaço nas pontas da linha do tempo para a alça não sair do desenho
 ESPERA_QUADRO_MS = 250  # espera o usuário parar de digitar/arrastar antes de buscar o quadro
@@ -113,8 +113,6 @@ class PreviaCorte(ttk.Frame):
         self.entry_fim.pack(side=tk.LEFT, padx=(8, 0))
         for entry in (self.entry_inicio, self.entry_fim):
             entry.bind("<KeyRelease>", lambda _e: self._ao_digitar())
-        self.botao_assistir = ttk.Button(campos, text="▶ Assistir trecho", command=self._assistir)
-        self.botao_assistir.pack(side=tk.RIGHT)
 
         self.canvas = tk.Canvas(centro, height=ALTURA_LINHA, highlightthickness=0, borderwidth=0)
         self.canvas.grid(row=1, column=0, sticky="ew", pady=(8, 2))
@@ -122,11 +120,13 @@ class PreviaCorte(ttk.Frame):
         self.canvas.bind("<ButtonPress-1>", self._ao_clicar)
         self.canvas.bind("<B1-Motion>", self._ao_arrastar)
         self.canvas.bind("<ButtonRelease-1>", self._ao_soltar)
-        self.label_info = ttk.Label(centro, style="Dica.TLabel")
-        self.label_info.grid(row=2, column=0, sticky="w")
-        ttk.Label(centro, text="Arraste as bolinhas ou digite os tempos (HH:MM:SS). O mesmo trecho é cortado de "
-                               "todos os arquivos da lista.", style="Dica.TLabel", wraplength=480) \
-            .grid(row=3, column=0, sticky="w", pady=(2, 0))
+        linha_info = ttk.Frame(centro, style="Painel.TFrame")
+        linha_info.grid(row=2, column=0, sticky="ew")
+        self.label_info = ttk.Label(linha_info, style="Dica.TLabel")
+        self.label_info.pack(side=tk.LEFT)
+        self.botao_assistir = ttk.Button(linha_info, text="Assistir trecho", style="Pequeno.TButton",
+                                         command=self._assistir)
+        self.botao_assistir.pack(side=tk.RIGHT)
         self._mostrar_sem_arquivo()
 
     def aplicar_tema(self, paleta):
@@ -316,7 +316,7 @@ class PreviaCorte(ttk.Frame):
             self._quadros[chave].configure(image="", text="(sem imagem neste ponto)")
             return
         try:
-            imagem = tk.PhotoImage(data=base64.b64encode(png).decode("ascii"))
+            imagem = tk.PhotoImage(master=self, data=base64.b64encode(png).decode("ascii"))
         except tk.TclError:
             self._quadros[chave].configure(image="", text="(sem imagem neste ponto)")
             return

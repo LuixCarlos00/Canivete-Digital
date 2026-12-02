@@ -26,3 +26,20 @@ def criar_pdf(tmp_path):
         return caminho
 
     return _criar
+
+
+@pytest.fixture
+def app():
+    """A janela principal de verdade (escondida). Pula onde não há display (ex.: CI sem tela)."""
+    import tkinter as tk
+
+    from analisador import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem display para abrir janelas")
+    root.withdraw()
+    aplicacao = gui.Aplicacao(root)
+    yield aplicacao
+    root.destroy()
