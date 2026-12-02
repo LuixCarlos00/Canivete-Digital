@@ -237,6 +237,24 @@ class ListaDeItens(ttk.Frame):
         self._atualizar_contador()
         return True
 
+    def inserir(self, indice, valor, rotulo):
+        """Insere um item numa posição (ex.: a cópia de uma página logo abaixo da original).
+
+        Args:
+            indice (int): posição (0 = primeira).
+            valor (object): valor real do item (não pode repetir um que já está na lista).
+            rotulo (str): texto exibido.
+
+        Returns:
+            bool: True se foi inserido.
+        """
+        if self.bloqueada or valor in self._valores:
+            return False
+        self._valores.insert(indice, valor)
+        self.listbox.insert(indice, f"  {rotulo}")
+        self._atualizar_contador()
+        return True
+
     def mover(self, delta):
         """Sobe (-1) ou desce (+1) as linhas selecionadas, mantendo-as selecionadas.
 

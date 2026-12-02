@@ -147,7 +147,7 @@ Seus downloads e transcrições **não** são apagados.
 
 ## Funcionalidades
 
-Cada ferramenta tem a sua tela, aberta pelo **menu lateral**, organizado em grupos: **Vídeo e áudio**, **Transcrição**, **PDF**, **Imagens** e **Utilitários**. Os grupos começam fechados: clique no nome do grupo para abrir ou fechar as ferramentas dele (com o grupo fechado, ele avisa se alguma ferramenta dele está trabalhando, ex.: "1 ativa"). O programa abre numa tela de boas-vindas que lista o que há em cada grupo. Toda tela segue o mesmo molde: o que a ferramenta faz numa linha, um **(i)** com a explicação completa (passe o mouse ou clique), **Salvo em** (clique para abrir a pasta) e o botão principal no canto inferior direito.
+Cada ferramenta tem a sua tela, aberta pelo **menu lateral**, organizado em grupos: **Vídeo e áudio**, **Transcrição**, **PDF**, **Converter documentos**, **Imagens** e **Utilitários**. Os grupos começam fechados: clique no nome do grupo para abrir ou fechar as ferramentas dele (com o grupo fechado, ele avisa se alguma ferramenta dele está trabalhando, ex.: "1 ativa"). O programa abre numa tela de boas-vindas que lista o que há em cada grupo. Toda tela segue o mesmo molde: o que a ferramenta faz numa linha, um **(i)** com a explicação completa (passe o mouse ou clique), **Salvo em** (clique para abrir a pasta) e o botão principal no canto inferior direito.
 
 **Arrastar e soltar:** em todas as telas com lista dá para arrastar os arquivos (ou uma pasta inteira) direto do Explorador de Arquivos para a lista. Na tela do YouTube e na de transcrição, também dá para arrastar links do navegador; em "Contar e limpar texto", um arquivo .txt ou um trecho de texto. Arquivos que não servem para a ferramenta são recusados com aviso.
 
@@ -172,23 +172,32 @@ Usa o ffmpeg que o instalador já coloca junto do programa. Barra de progresso r
 - **Reconhecimento de voz**: escolha entre **Google** (online) e **Whisper tiny/base** (offline, roda no computador e já devolve o texto pontuado). O Whisper é opcional: instale com `pip install faster-whisper`; na primeira vez o modelo é baixado (~75 MB o tiny, ~145 MB o base) e depois funciona sem internet.
 - **Resumir texto**: resume o que está no Resultado e salva um `Resumo_<data>.txt`. Dois modos: **Local** (sem internet; escolhe as frases mais importantes do próprio texto) ou **Claude** (IA da Anthropic, com a **sua** chave de API; precisa de `pip install anthropic`). A chave não é salva: o campo já vem preenchido se a variável de ambiente `ANTHROPIC_API_KEY` existir.
 
-### Documentos PDF
-Escolha a ferramenta, clique em **Escolher arquivos...** e depois em **Converter**. Nada sai do seu computador.
+### PDF
+Escolha (ou arraste) os arquivos e clique no botão da ferramenta. Nada sai do seu computador e o arquivo original nunca é alterado.
 
 | Ferramenta | O que faz |
 |---|---|
 | **Juntar PDFs** | Um PDF só com todos os arquivos, **na ordem da lista** (use **Subir**/**Descer** para arrumar) |
 | **Dividir PDF** | Cada página vira um PDF, ou só as páginas que você digitar (ex.: `1-3, 5`) |
-| **Comprimir PDF** | Cópia menor do PDF, mostrando o tamanho antes e depois. Ajuda muito em PDF escaneado ou com fotos; se não der para diminuir pelo menos 5%, avisa e não gera cópia |
-| **PDF → Word** | Gera um `.docx` editável. PDF escaneado (foto de papel) sai só com imagens, sem texto editável |
-| **PDF → JPG** | Uma pasta com uma imagem por página |
-| **Imagens → PDF** | Um PDF com as fotos (`jpg`, `png`) na ordem da lista, já giradas como aparecem no celular |
-| **Proteger com senha** | Cópia do PDF que só abre com a senha (criptografia AES-256) |
-| **Remover senha** | Cópia sem senha (você precisa saber a senha atual) |
+| **Organizar páginas** | Muda a ordem, apaga e duplica páginas, vendo o começo do texto e a prévia de cada uma |
+| **Comprimir PDF** | Cópia menor do PDF, mostrando o tamanho antes e depois; se não der para diminuir pelo menos 5%, avisa e não gera cópia |
 | **Girar páginas** | Gira 90°, 180° ou 270° todas as páginas ou só as digitadas (ex.: `2, 4-6`) |
+| **Senha do PDF** | Coloca senha (AES-256) ou tira a senha (sabendo a atual) |
 | **Marca d'água** | Escreve um texto em diagonal, cinza e semitransparente, no centro de cada página |
+| **Propriedades do PDF** | Mostra título, autor, datas, páginas, papel e programa que criou; edita ou apaga título, autor, assunto e palavras-chave |
+| **Comparar PDFs** | Compara o texto de duas versões: cópias marcadas (vermelho = saiu, verde = entrou) e um relatório `.txt` com cada trecho e a página |
 
-O arquivo original nunca é alterado. Para **Word → PDF**, use o próprio Word: **Arquivo → Salvar como → PDF**.
+### Converter documentos
+
+| Ferramenta | O que faz |
+|---|---|
+| **Office para PDF** | Word, Excel e PowerPoint (DOCX, XLSX, PPTX, ODT, RTF, CSV...) para PDF. Usa o **LibreOffice** (gratuito), que precisa estar instalado; se não estiver, o programa diz onde baixar |
+| **PDF para Word** | Gera um `.docx` editável. PDF escaneado (foto de papel) sai só com imagens, sem texto editável |
+| **PDF para texto** | Todo o texto num `.txt`, na ordem de leitura, com a marcação de onde começa cada página |
+| **PDF para imagens** | Uma pasta com uma imagem JPG por página |
+| **Imagens para PDF** | Um PDF com as fotos (`jpg`, `png`) na ordem da lista, já giradas como aparecem no celular |
+| **Extrair imagens do PDF** | Salva as fotos e figuras que estão dentro do PDF, no formato e na qualidade originais (sem repetir as iguais) |
+| **Ler texto de escaneados** | OCR: reconhece o texto de PDFs escaneados e de fotos de documentos, gerando um **PDF pesquisável** (dá para buscar e copiar) ou um `.txt`. Português, inglês ou os dois. Não precisa instalar nada: na primeira vez de cada idioma o programa baixa o arquivo dele (~2 MB) |
 
 ### Imagens
 - **Converter formato**: JPG, PNG, WEBP, BMP e ICO entre si, em lote. Transparência vira fundo branco no JPG; o ICO sai com todos os tamanhos (16 a 256 px).
@@ -264,6 +273,10 @@ analisador/
   gui_paginas_midia.py   # telas de vídeo e áudio
   gui_paginas_texto.py   # transcrição (com resumo) e utilitários
   gui_paginas_documentos.py # telas de PDF e de imagens
+  gui_paginas_pdf_avancado.py # organizar, propriedades, comparar, OCR, Office→PDF, PDF→texto, extrair imagens
+  ferramentas_pdf_avancadas.py # lógica: texto, imagens, organizar, metadados e comparação de PDFs
+  ocr.py                 # OCR com o Tesseract embutido no PyMuPDF (baixa o idioma na 1ª vez)
+  office.py              # Office→PDF com o LibreOffice (perfil temporário, cancelável)
   gui_previa.py          # prévia do corte: linha do tempo arrastável, quadros de início/fim e "Assistir trecho"
 tests/                   # testes unitários (pytest), sem acesso à rede
 instalar.ps1 / .bat      # instalador Windows (gera .exe com PyInstaller)

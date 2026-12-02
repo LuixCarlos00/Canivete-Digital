@@ -29,8 +29,10 @@ def test_paletas_tem_as_mesmas_cores():
 
 def test_menu_tem_todas_as_ferramentas_e_cada_uma_abre(app):
     esperadas = ["Baixar do YouTube", "Extrair áudio", "Comprimir vídeo", "Cortar trecho", "Transcrever",
-                 "Juntar PDFs", "Dividir PDF", "Comprimir PDF", "PDF para Word", "PDF para imagens",
-                 "Imagens para PDF", "Senha do PDF", "Girar páginas", "Marca d'água", "Converter formato",
+                 "Juntar PDFs", "Dividir PDF", "Organizar páginas", "Comprimir PDF", "Girar páginas",
+                 "Senha do PDF", "Marca d'água", "Propriedades do PDF", "Comparar PDFs",
+                 "Office para PDF", "PDF para Word", "PDF para texto", "PDF para imagens", "Imagens para PDF",
+                 "Extrair imagens do PDF", "Ler texto de escaneados", "Converter formato",
                  "Reduzir tamanho", "QR Code", "Contar e limpar texto", "Gerador de senha"]
     assert [item.cget("text") for item in app._itens_menu.values()] == esperadas
     for chave in app._paginas:
@@ -63,7 +65,8 @@ def test_grupos_comecam_fechados_e_abrem_no_clique(app):
     app.root.deiconify()
     app.root.update()
     assert app._pagina_atual == "inicio"
-    assert [g.texto for g in app._grupos] == ["Vídeo e áudio", "Transcrição", "PDF", "Imagens", "Utilitários"]
+    assert [g.texto for g in app._grupos] == ["Vídeo e áudio", "Transcrição", "PDF", "Converter documentos", "Imagens",
+                                                "Utilitários"]
     assert not any(g.aberto for g in app._grupos)
     assert not any(item.winfo_ismapped() for item in app._itens_menu.values())
 
@@ -80,8 +83,8 @@ def test_grupos_comecam_fechados_e_abrem_no_clique(app):
 
 
 def test_link_da_boas_vindas_abre_o_grupo_e_a_primeira_ferramenta(app):
-    app._abrir_grupo_e_primeira(app._grupos[3])
-    assert app._grupos[3].aberto and app._pagina_atual == "converter_imagem"
+    app._abrir_grupo_e_primeira(app._grupos[4])
+    assert app._grupos[4].aberto and app._pagina_atual == "converter_imagem"
 
 
 def test_grupo_fechado_avisa_tarefa_em_andamento(app):

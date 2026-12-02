@@ -16,3 +16,6 @@ dist/
 # IDE
 .idea/
 .vscode/
+
+# Idiomas do OCR baixados na primeira vez (rodando pelo código, caem na pasta do projeto)
+tessdata/

@@ -23,6 +23,7 @@ from .ferramentas_pdf import ConversaoCancelada
 from .gui_componentes import PALETAS, Info, ListaDeItens
 from .gui_paginas_documentos import PaginasDocumentosMixin
 from .gui_paginas_midia import PaginasMidiaMixin
+from .gui_paginas_pdf_avancado import PaginasPdfAvancadoMixin
 from .gui_paginas_texto import PaginasTextoMixin
 from .utils import abrir_pasta, e_url_youtube_valida, extrair_urls, garantir_pasta, mensagem_de_erro_amigavel
 
@@ -109,7 +110,7 @@ class _GrupoMenu:
     itens: object = None
 
 
-class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
+class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin, PaginasPdfAvancadoMixin):
     """Janela principal: menu lateral à esquerda, a ferramenta escolhida à direita."""
 
     def __init__(self, root):
@@ -229,6 +230,7 @@ class Aplicacao(PaginasMidiaMixin, PaginasTextoMixin, PaginasDocumentosMixin):
             ("Vídeo e áudio", self._paginas_video_audio()),
             ("Transcrição", self._paginas_transcricao()),
             ("PDF", self._paginas_pdf()),
+            ("Converter documentos", self._paginas_converter_documentos()),
             ("Imagens", self._paginas_imagens()),
             ("Utilitários", self._paginas_utilitarios()),
         ]

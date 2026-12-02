@@ -16,7 +16,8 @@ xvfb-run -a .venv/bin/python -m pytest -q         # com janela, em máquina sem 
 ## Tela (ver DESIGN.md)
 
 1. **Ferramenta nova = tela nova no menu.** Registre em `_paginas_<grupo>()` do mixin do grupo
-   (`gui_paginas_midia.py`, `gui_paginas_texto.py`, `gui_paginas_documentos.py`) e monte com
+   (`gui_paginas_midia.py`, `gui_paginas_texto.py`, `gui_paginas_documentos.py`,
+   `gui_paginas_pdf_avancado.py`) e monte com
    `self._nova_pagina(chave, titulo, resumo, ajuda, pasta=...)`. Nunca esconda uma ferramenta dentro
    de outra com Radiobutton.
 2. **Toda tela tem:** título, resumo de UMA linha em linguagem do dia a dia, (i) com a explicação
