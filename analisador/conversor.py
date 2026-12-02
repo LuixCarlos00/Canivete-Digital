@@ -14,6 +14,7 @@ from .downloader import mover_sem_sobrescrever, pasta_temporaria
 from .ferramentas_pdf import (
     ConversaoCancelada,
     ErroDocumento,
+    adicionar_marca_dagua,
     comprimir_pdf,
     dividir_pdf,
     imagens_para_pdf,
@@ -22,6 +23,10 @@ from .ferramentas_pdf import (
     normalizar_intervalo,
     pdf_para_jpg,
     pdf_para_word,
+    proteger_pdf,
+    remover_senha_pdf,
+    rotacionar_paginas,
+    validar_senha,
 )
 from .utils import caminho_sem_conflito, formatar_tamanho, garantir_pasta, mensagem_de_erro_amigavel
 
@@ -31,6 +36,10 @@ COMPRIMIR = "comprimir"
 PDF_WORD = "pdf_word"
 PDF_JPG = "pdf_jpg"
 IMAGENS_PDF = "imagens_pdf"
+PROTEGER = "proteger"
+REMOVER_SENHA = "remover_senha"
+ROTACIONAR = "rotacionar"
+MARCA_DAGUA = "marca_dagua"
 
 # Ordem = ordem dos botões na tela.
 FERRAMENTAS = {
@@ -40,6 +49,18 @@ FERRAMENTAS = {
     PDF_WORD: "PDF → Word",
     PDF_JPG: "PDF → JPG",
     IMAGENS_PDF: "Imagens → PDF",
+    PROTEGER: "Proteger com senha",
+    REMOVER_SENHA: "Remover senha",
+    ROTACIONAR: "Girar páginas",
+    MARCA_DAGUA: "Marca d'água",
+}
+
+# Ferramentas que geram uma cópia do PDF com um sufixo no nome (mesma estrutura de código).
+_SUFIXOS_COPIA = {
+    PROTEGER: "protegido",
+    REMOVER_SENHA: "sem senha",
+    ROTACIONAR: "girado",
+    MARCA_DAGUA: "marca d'agua",
 }
 
 EXTENSOES_PDF = ("*.pdf",)
@@ -97,6 +118,14 @@ class ItemConvertido:
     detalhe: str = ""
 
 
+_FUNCOES_COPIA = {
+    PROTEGER: proteger_pdf,
+    REMOVER_SENHA: remover_senha_pdf,
+    ROTACIONAR: rotacionar_paginas,
+    MARCA_DAGUA: adicionar_marca_dagua,
+}
+
+
 class ConversorEmLote:
     """Executa uma ferramenta sobre a lista de arquivos, um por vez (ou todos juntos, quando é o caso).
 
@@ -123,15 +152,20 @@ class ConversorEmLote:
         if self._cancelar.is_set():
             raise ConversaoCancelada()
 
-    def converter(self, ferramenta, arquivos, intervalo_texto="", ao_progredir=None, ao_iniciar_item=None):
+    def converter(self, ferramenta, arquivos, intervalo_texto="", ao_progredir=None, ao_iniciar_item=None,
+                  senha="", angulo=90, texto_marca=""):
         """Converte a lista de arquivos com a ferramenta escolhida.
 
         Args:
             ferramenta (str): uma das constantes de ``FERRAMENTAS``.
             arquivos (list[str]): arquivos de entrada, na ordem da lista.
-            intervalo_texto (str): só em Dividir; vazio = cada página vira um PDF.
+            intervalo_texto (str): em Dividir, vazio = cada página vira um PDF; em Girar páginas,
+                vazio = todas as páginas.
             ao_progredir (Callable[[float], None] | None): progresso do item atual (0-100).
             ao_iniciar_item (Callable[[int, int, str], None] | None): (índice, total, arquivo).
+            senha (str): em Proteger com senha / Remover senha.
+            angulo (int): em Girar páginas (90, 180 ou 270).
+            texto_marca (str): em Marca d'água.
 
         Returns:
             tuple[list[ItemConvertido], list[tuple[str, str]]]: (sucessos, falhas como
@@ -145,11 +179,18 @@ class ConversorEmLote:
             return self._operacao_unica(ferramenta, arquivos, ao_progredir)
 
         paginas, rotulo = None, ""
-        if ferramenta == DIVIDIR and intervalo_texto.strip():
-            try:
+        try:
+            if ferramenta in (DIVIDIR, ROTACIONAR) and intervalo_texto.strip():
                 paginas, rotulo = interpretar_intervalo(intervalo_texto), normalizar_intervalo(intervalo_texto)
-            except ErroDocumento as erro:
-                return [], [("", str(erro))]
+            if ferramenta == PROTEGER:
+                senha = validar_senha(senha)
+            elif ferramenta == REMOVER_SENHA:
+                validar_senha(senha)  # não apara: a senha de um PDF feito em outro programa pode ter espaços
+        except ErroDocumento as erro:
+            return [], [("", str(erro))]
+        extras = {PROTEGER: {"senha": senha}, REMOVER_SENHA: {"senha": senha},
+                  ROTACIONAR: {"angulo": angulo, "paginas": paginas},
+                  MARCA_DAGUA: {"texto": texto_marca}}.get(ferramenta, {})
 
         sucessos, falhas = [], []
         try:
@@ -158,7 +199,7 @@ class ConversorEmLote:
                 if ao_iniciar_item:
                     ao_iniciar_item(indice, len(arquivos), caminho)
                 try:
-                    sucessos.append(self._converter_um(ferramenta, caminho, paginas, rotulo, ao_progredir))
+                    sucessos.append(self._converter_um(ferramenta, caminho, paginas, rotulo, ao_progredir, extras))
                 except ConversaoCancelada:
                     raise
                 except ErroDocumento as erro:
@@ -196,10 +237,15 @@ class ConversorEmLote:
             return [], [("", mensagem_de_erro_amigavel(erro))]
         return [ItemConvertido(tuple(arquivos), [final])], []
 
-    def _converter_um(self, ferramenta, caminho, paginas, rotulo, ao_progredir):
+    def _converter_um(self, ferramenta, caminho, paginas, rotulo, ao_progredir, extras=None):
         nome = os.path.splitext(os.path.basename(caminho))[0]
         opcoes = self._opcoes(ao_progredir)
         with pasta_temporaria(_PREFIXO_TEMPORARIO) as temp:
+            if ferramenta in _SUFIXOS_COPIA:
+                destino = os.path.join(temp, f"{nome} ({_SUFIXOS_COPIA[ferramenta]}).pdf")
+                _FUNCOES_COPIA[ferramenta](caminho, destino, **(extras or {}), **opcoes)
+                return ItemConvertido((caminho,), self._mover_todos([destino]))
+
             if ferramenta == DIVIDIR:
                 gerados = dividir_pdf(caminho, temp, paginas=paginas, rotulo=rotulo, **opcoes)
                 return ItemConvertido((caminho,), self._mover_todos(gerados))

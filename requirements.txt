@@ -12,3 +12,5 @@ pdf2docx>=0.5.13,<0.6
 python-docx>=1.0
 # Aplica a rotação EXIF das fotos (o PyMuPDF não faz isso).
 Pillow>=10
+# Aba "Utilitários": gera QR Codes (usa o Pillow para salvar o PNG).
+qrcode>=7.4

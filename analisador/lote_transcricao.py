@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .config import IDIOMA_TRANSCRICAO
 from .transcricao_youtube import ORIGEM_AUDIO, ResultadoTranscricao, TranscritorYoutube
-from .transcriber import TranscricaoCancelada, Transcritor
+from .transcriber import MOTOR_GOOGLE, TranscricaoCancelada, Transcritor, TranscritorWhisper
 from .utils import (
     caminho_sem_conflito,
     garantir_pasta,
@@ -61,17 +61,24 @@ class TranscritorEmLote:
     """
 
     def __init__(self, pasta_saida, idioma=IDIOMA_TRANSCRICAO,
-                 criar_transcritor_youtube=TranscritorYoutube, criar_transcritor_arquivo=Transcritor):
+                 criar_transcritor_youtube=TranscritorYoutube, criar_transcritor_arquivo=None,
+                 motor=MOTOR_GOOGLE):
         """
         Args:
             pasta_saida (str): pasta onde os .txt serão salvos.
             idioma (str): idioma da transcrição.
             criar_transcritor_youtube (Callable[..., TranscritorYoutube]): injetável para testes.
-            criar_transcritor_arquivo (Callable[..., Transcritor]): injetável para testes.
+            criar_transcritor_arquivo (Callable[..., Transcritor] | None): injetável para testes;
+                None = escolhe pelo ``motor``.
+            motor (str): chave de ``MOTORES_TRANSCRICAO`` (Google online ou Whisper offline).
         """
         self.pasta_saida = pasta_saida
         self.idioma = idioma
+        self.motor = motor
         self._criar_youtube = criar_transcritor_youtube
+        if criar_transcritor_arquivo is None:
+            criar_transcritor_arquivo = (Transcritor if motor == MOTOR_GOOGLE
+                                         else lambda idioma: TranscritorWhisper.do_motor(motor, idioma=idioma))
         self._criar_arquivo = criar_transcritor_arquivo
         self._cancelar = threading.Event()
         self._atual = None
@@ -122,7 +129,9 @@ class TranscritorEmLote:
 
     def _transcrever_item(self, item, usar_legendas, ao_progredir, ao_status):
         if item.tipo == TIPO_LINK:
-            transcritor = self._criar_youtube(idioma=self.idioma)
+            # Com Whisper, vídeos sem legenda também são transcritos offline (depois do download).
+            extra = {} if self.motor == MOTOR_GOOGLE else {"transcritor": self._criar_arquivo(idioma=self.idioma)}
+            transcritor = self._criar_youtube(idioma=self.idioma, **extra)
             self._definir_atual(transcritor)
             return transcritor.transcrever(item.valor, ao_progredir, ao_status, usar_legendas)
 

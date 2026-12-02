@@ -221,7 +221,10 @@ function Instalar-Python {
 # ------------------------------------------------------------------- ffmpeg
 function Instalar-Ffmpeg([string]$destino) {
     $pastaBin = Join-Path $destino 'ffmpeg\bin'
-    if (Test-Path (Join-Path $pastaBin 'ffmpeg.exe')) { Ok 'ffmpeg ja presente'; return }
+    # Instalacoes antigas tem ffmpeg sem ffplay: baixa de novo para trazer o player da previa do corte.
+    if ((Test-Path (Join-Path $pastaBin 'ffmpeg.exe')) -and (Test-Path (Join-Path $pastaBin 'ffplay.exe'))) {
+        Ok 'ffmpeg ja presente'; return
+    }
 
     Etapa 'Baixando ffmpeg (necessario para converter audio na transcricao)'
     $temp = Join-Path $env:TEMP "$NomeApp-ffmpeg"
@@ -237,6 +240,9 @@ function Instalar-Ffmpeg([string]$destino) {
         if (-not $achado) { throw "Nao encontrei $exe dentro do pacote do ffmpeg." }
         Copy-Item $achado.FullName $pastaBin -Force
     }
+    # ffplay: so para "Assistir trecho" no corte de video; se faltar, o resto do app funciona.
+    $ffplay = Get-ChildItem $temp -Recurse -Filter 'ffplay.exe' | Select-Object -First 1
+    if ($ffplay) { Copy-Item $ffplay.FullName $pastaBin -Force }
     Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
     Ok "ffmpeg instalado em $pastaBin"
 }

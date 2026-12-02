@@ -77,6 +77,9 @@ PASTA_VIDEOS = os.path.join(PASTA_BASE, "Videos")
 PASTA_AUDIOS = os.path.join(PASTA_BASE, "Audios")
 PASTA_TRANSCRICOES = os.path.join(PASTA_BASE, "Transcricoes")
 PASTA_CONVERTIDOS = os.path.join(PASTA_BASE, "Convertidos")
+PASTA_IMAGENS = os.path.join(PASTA_BASE, "Imagens")
+PASTA_MIDIA = os.path.join(PASTA_BASE, "Midia")
+PASTA_QRCODES = os.path.join(PASTA_BASE, "QR Codes")
 
 IDIOMA_TRANSCRICAO = "pt-BR"
 

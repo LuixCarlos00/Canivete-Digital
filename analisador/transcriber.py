@@ -183,3 +183,134 @@ class Transcritor:
                 ao_progredir(indice / len(trechos) * 100)
 
         return " ".join(partes_texto).strip(), nao_entendidos
+
+
+# ------------------------------------------------------------------ Whisper (offline)
+
+MOTOR_GOOGLE = "google"
+MOTOR_WHISPER_TINY = "whisper_tiny"
+MOTOR_WHISPER_BASE = "whisper_base"
+
+# Ordem = ordem das opções na tela.
+MOTORES_TRANSCRICAO = {
+    MOTOR_GOOGLE: "Google (online, precisa de internet)",
+    MOTOR_WHISPER_TINY: "Whisper tiny (offline, mais rápido)",
+    MOTOR_WHISPER_BASE: "Whisper base (offline, mais preciso)",
+}
+
+_MODELO_DO_MOTOR = {MOTOR_WHISPER_TINY: "tiny", MOTOR_WHISPER_BASE: "base"}
+
+
+class WhisperIndisponivel(Exception):
+    """A biblioteca faster-whisper não está instalada."""
+
+
+def whisper_instalado():
+    """Diz se a biblioteca opcional ``faster-whisper`` está instalada.
+
+    Returns:
+        bool: True se ``import faster_whisper`` funcionaria.
+    """
+    import importlib.util
+
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def _criar_modelo_whisper(nome_modelo):
+    """Carrega o modelo Whisper na CPU (int8: leve e rápido em qualquer computador).
+
+    Na primeira vez o modelo é baixado da internet (~75 MB o tiny, ~145 MB o base) e
+    fica guardado no computador; depois funciona sem internet.
+    """
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as erro:
+        raise WhisperIndisponivel(
+            "A transcrição offline precisa do pacote faster-whisper. "
+            "Instale com: pip install faster-whisper") from erro
+    return WhisperModel(nome_modelo, device="cpu", compute_type="int8")
+
+
+class TranscritorWhisper:
+    """Transcreve áudio no próprio computador com o faster-whisper (sem internet, com pontuação).
+
+    Tem a mesma interface do ``Transcritor`` (``transcrever`` e ``cancelar``), então o lote
+    usa um ou outro sem saber a diferença.
+    """
+
+    # Modelos carregados ficam em memória entre transcrições: carregar leva alguns segundos.
+    _cache_modelos = {}
+    _trava_cache = threading.Lock()
+
+    def __init__(self, idioma=IDIOMA_TRANSCRICAO, modelo="base", criar_modelo=_criar_modelo_whisper):
+        """
+        Args:
+            idioma (str): código do idioma (ex.: "pt-BR"); o Whisper usa só a parte "pt".
+            modelo (str): "tiny" ou "base".
+            criar_modelo (Callable[[str], object]): carrega o modelo; injetável para testes.
+        """
+        self.idioma = idioma
+        self.modelo = modelo
+        self._criar_modelo = criar_modelo
+        self._cancelar = threading.Event()
+
+    @classmethod
+    def do_motor(cls, motor, idioma=IDIOMA_TRANSCRICAO, **kwargs):
+        """Cria o transcritor do motor escolhido na tela (``MOTOR_WHISPER_TINY``/``MOTOR_WHISPER_BASE``).
+
+        Args:
+            motor (str): chave de ``MOTORES_TRANSCRICAO`` (exceto Google).
+            idioma (str): idioma da transcrição.
+
+        Returns:
+            TranscritorWhisper: transcritor configurado.
+
+        Raises:
+            ValueError: motor que não é Whisper.
+        """
+        if motor not in _MODELO_DO_MOTOR:
+            raise ValueError(f"Motor que não é Whisper: {motor}")
+        return cls(idioma=idioma, modelo=_MODELO_DO_MOTOR[motor], **kwargs)
+
+    def cancelar(self):
+        """Interrompe a transcrição antes do próximo segmento."""
+        self._cancelar.set()
+
+    def _modelo_carregado(self):
+        chave = (self._criar_modelo, self.modelo)
+        with self._trava_cache:
+            if chave not in self._cache_modelos:
+                self._cache_modelos[chave] = self._criar_modelo(self.modelo)
+            return self._cache_modelos[chave]
+
+    def transcrever(self, caminho_audio, ao_progredir=None):
+        """Transcreve o arquivo de áudio/vídeo inteiro.
+
+        Args:
+            caminho_audio (str): arquivo mp3/mp4/m4a/wav etc.
+            ao_progredir (Callable[[float], None] | None): recebe o percentual (0-100).
+
+        Returns:
+            tuple[str, int]: (texto transcrito, 0) — o Whisper não descarta trechos.
+
+        Raises:
+            TranscricaoCancelada: o usuário cancelou.
+            WhisperIndisponivel: faster-whisper não instalado.
+        """
+        if self._cancelar.is_set():
+            raise TranscricaoCancelada()
+        modelo = self._modelo_carregado()
+        idioma = (self.idioma or "pt").split("-")[0].lower()
+        # vad_filter pula silêncios longos: mais rápido e evita o Whisper "inventar" texto no silêncio.
+        segmentos, info = modelo.transcribe(caminho_audio, language=idioma, vad_filter=True)
+        duracao = getattr(info, "duration", 0) or 0
+        partes = []
+        for segmento in segmentos:  # gerador: a transcrição acontece aqui, segmento a segmento
+            if self._cancelar.is_set():
+                raise TranscricaoCancelada()
+            partes.append(segmento.text.strip())
+            if ao_progredir and duracao:
+                ao_progredir(min(100.0, segmento.end / duracao * 100))
+        if ao_progredir:
+            ao_progredir(100)
+        return " ".join(p for p in partes if p).strip(), 0
