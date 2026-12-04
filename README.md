@@ -46,7 +46,7 @@ Um comando só: ele instala tudo o que falta (Python, ffmpeg, bibliotecas), cria
 | Python | Instala o Python 3.12 só para o seu usuário, se ainda não tiver (via `winget` ou pelo site oficial python.org) |
 | Programa | Copia o programa para `%LOCALAPPDATA%\Programs\CaniveteDigital` |
 | Bibliotecas | Cria lá dentro um ambiente Python isolado com `pytubefix`, `SpeechRecognition`, `pydub`, `PyMuPDF`, `pdf2docx` e `Pillow` |
-| ffmpeg | Baixa o ffmpeg (necessário para a transcrição e para baixar áudio em MP3) para dentro da pasta do programa |
+| ffmpeg | Baixa o ffmpeg (necessário para a transcrição e para baixar áudio em MP3) para dentro da pasta do programa, com barra de progresso. Usa o espelho do GitHub e, se ele falhar, o site gyan.dev. Se nenhum funcionar, o programa é instalado assim mesmo e avisa que falta o ffmpeg |
 | Atalhos | Cria **"Canivete Digital"** na Área de Trabalho e no Menu Iniciar |
 | Desinstalação | Registra em **Configurações → Aplicativos → Aplicativos instalados** |
 
@@ -69,6 +69,7 @@ Na pasta do projeto, rode `instalar.bat -GerarPortatil`. Além de instalar, ele 
 | `uma política de controle de aplicativo bloqueou esse arquivo` | É o Windows barrando um programa sem assinatura digital. Se apareceu numa versão antiga do instalador (a que gerava `.exe`), **rode o instalador de novo**: a versão atual não usa mais `.exe`. Se aparecer **dentro do programa** ao transcrever, quem foi bloqueado é o ffmpeg; veja a linha abaixo. |
 | Transcrição falha com "O Windows bloqueou um programa auxiliar" | O **Controle Inteligente de Aplicativos** bloqueou o ffmpeg. Abra **Segurança do Windows → Controle de aplicativos e navegador → Configurações do Controle Inteligente de Aplicativos** e veja se está **Ativado**. Desligar é opção sua: depois de desligado, ele não pode ser religado sem reinstalar o Windows. Em computador de empresa, peça à TI para liberar o `ffmpeg.exe`. Baixar vídeos e áudios continua funcionando normalmente. |
 | Antivírus bloqueou o `CaniveteDigital.exe` (versão portátil) | Executáveis gerados pelo PyInstaller às vezes são confundidos com vírus (falso positivo). Libere o arquivo no antivírus ou use o instalador normal. |
+| Parece travado em "Baixando ffmpeg" | São de 40 a 120 MB; acompanhe a barra de progresso. Se a conexão ficar parada por 1 minuto, o instalador desiste e tenta outra origem sozinho. Se terminar com `AVISO: Nao consegui baixar o ffmpeg`, o programa já está instalado: rode o instalador de novo mais tarde (ele baixa só o ffmpeg). Em rede de empresa, o proxy ou o antivírus podem estar segurando o download. |
 | Erro ao baixar (`HTTP 403`, `bot`, etc.) | O YouTube muda com frequência. Rode o instalador de novo para atualizar a biblioteca `pytubefix`. |
 | Qualquer outro `ERRO:` em vermelho | Tire um print da janela e envie para o desenvolvedor. |
 
@@ -121,6 +122,7 @@ Para **atualizar**, rode o mesmo comando de novo: ele substitui o programa e atu
 |---|---|
 | `curl: comando não encontrado` | Use o comando com `wget` acima, ou instale o curl: `sudo apt install curl` |
 | `Gerenciador de pacotes nao reconhecido` | Instale manualmente Python 3 (com `tkinter` e `venv`) e o `ffmpeg`, depois rode o instalador com `--sem-sistema` (veja abaixo) |
+| Parece travado em "Instalando ffmpeg" | O `ffmpeg` traz dezenas de bibliotecas; em internet lenta leva alguns minutos. Se aparecer que está esperando o *lock* do apt, é a atualização automática do sistema rodando: o instalador espera até 5 minutos. Se o ffmpeg falhar, o programa é instalado assim mesmo e avisa; rode o instalador de novo depois. |
 | Atalho não aparece no menu | Saia e entre de novo na sessão, ou abra pelo terminal com `canivete-digital` |
 | `canivete-digital: comando não encontrado` | A pasta `~/.local/bin` não está no `PATH`. Abra um terminal novo; se continuar, rode `~/.local/bin/canivete-digital` |
 
