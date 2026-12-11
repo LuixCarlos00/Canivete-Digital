@@ -4,6 +4,24 @@ Aplicativo com interface gráfica para **baixar vídeos e áudios do YouTube** (
 
 [![My Skills](https://skillicons.dev/icons?i=py,vscode)](https://skillicons.dev)
 
+📄 **[Apresentação do projeto (PDF)](docs/apresentacao.pdf)**: o problema, as ferramentas, as telas e as decisões de engenharia em 7 slides.
+
+![Tela de boas-vindas do Canivete Digital, com o menu lateral de grupos](docs/imagens/01-inicio.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/imagens/02-youtube.png" alt="Baixar do YouTube com uma lista de links"><br><b>Baixar do YouTube</b>: vários links de uma vez, em vídeo ou áudio.</td>
+    <td width="50%"><img src="docs/imagens/03-transcrever.png" alt="Transcrever links e áudios em texto"><br><b>Transcrever</b>: links e arquivos misturados, o texto sai na tela e num .txt.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/imagens/04-juntar-pdf.png" alt="Juntar PDFs na ordem da lista"><br><b>Juntar PDFs</b> na ordem da lista.</td>
+    <td><img src="docs/imagens/05-qrcode.png" alt="Gerar QR Code com prévia"><br><b>QR Code</b> com prévia na hora.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/imagens/07-modo-claro.png" width="60%" alt="O app no modo claro"><br><b>Modo claro</b>, alternável no rodapé.</td>
+  </tr>
+</table>
+
 ---
 
 ## Instalação (para quem não é desenvolvedor)
